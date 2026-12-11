@@ -23,6 +23,7 @@ local k = kibernon
 k.engine("floating")
 k.layouts({ "us", "ru" })
 k.bind("Menu", "layout")
+k.bind("XF86MenuKB", "layout")
 
 local zoom = 1.25
 for _, key in ipairs({ "WheelUp", "equal", "Shift+equal", "plus", "KP_Add" }) do
@@ -84,7 +85,8 @@ Modifiers must match exactly. Caps Lock and Num Lock do not affect matching.
   `equal` or `minus`. Names ignore case. Write `Shift+equal` for the shifted US
   plus key. Kibernon uses a Latin key from another configured layout when the
   active layout produces a non-ASCII character, so the example's shortcuts also
-  work while typing Russian.
+  work while typing Russian. The two Menu bindings cover keyboards that report
+  this key as either `Menu` or `XF86MenuKB`.
 - **Buttons** are `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseSide`,
   `MouseExtra`, `MouseForward` and `MouseBack`.
 - **Wheel directions** are `WheelUp`, `WheelDown`, `WheelLeft` and `WheelRight`.

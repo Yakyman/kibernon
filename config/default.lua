@@ -4,6 +4,7 @@ local k = kibernon
 k.engine("floating")
 k.layouts({ "us", "ru" })
 k.bind("Menu", "layout")
+k.bind("XF86MenuKB", "layout")
 
 local zoom = 1.25
 for _, key in ipairs({ "WheelUp", "equal", "Shift+equal", "plus", "KP_Add" }) do

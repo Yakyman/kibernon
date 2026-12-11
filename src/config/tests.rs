@@ -61,10 +61,12 @@ fn shipped_bindings_differ_only_in_the_modifier() {
         )])
     );
     let plain = ModifiersState::default();
-    assert_eq!(
-        config.actions(&plain, key("Menu")),
-        Some(vec![Action::Layout])
-    );
+    for menu in ["Menu", "XF86MenuKB"] {
+        assert_eq!(
+            config.actions(&plain, key(menu)),
+            Some(vec![Action::Layout])
+        );
+    }
     assert_eq!(config.actions(&plain, Control::Button(0x111)), None);
     assert_eq!(config.actions(&plain, Control::WheelUp), None);
     assert_eq!(
