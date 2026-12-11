@@ -83,6 +83,7 @@ def e1():
 
 
 def e2():
+    center = (640, 400)
     with session("E2", None) as h:
         require("embedded default config" in read(h.log).lower(), "no default config notice")
         image = h.shot("E2")
@@ -92,7 +93,24 @@ def e2():
             for y in (True, False):
                 quadrant = ((points[:, 0] < 640) == x) & ((points[:, 1] < 400) == y)
                 require(quadrant.sum() > 40, "too few stars in one quadrant")
-        return f"embedded config, black sky, {len(points)} bright peaks"
+        h.wheel(4, center)
+        wheel = h.shot("E2-wheel")
+        require(wheel.tobytes() != image.tobytes(), "default wheel zoom did nothing")
+        h.move(*center)
+        h.mod("minus")
+        require(h.shot("E2-return").tobytes() == image.tobytes(), "minus did not undo wheel zoom")
+        h.move(*center)
+        h.mod("Shift_L+equal")
+        require(h.shot("E2-plus").tobytes() == wheel.tobytes(), "plus and wheel zoom differ")
+
+    with session("E2", (ROOT / "config/nested.lua").read_text()) as h:
+        initial = h.shot("E2-nested")
+        h.wheel(4, center)
+        require(initial.tobytes() == h.shot("E2-super").tobytes(), "Super still active with Alt config")
+        h.move(*center)
+        h.key("Alt_L+equal")
+        require(wheel.tobytes() == h.shot("E2-alt").tobytes(), "nested Alt shortcut did not zoom")
+    return f"embedded config, black sky, {len(points)} bright peaks, Super and Alt controls"
 
 
 def e3():
@@ -350,7 +368,24 @@ def e11():
             h.mod("j")
             half.check(locate(h.shot(f"E11-{i}-retained")))
             require(h.proc.poll() is None, "process exited during config reload")
-    return "new shortcut applied, old disabled, 4 bad edits reported and rejected"
+        # Recover from the last invalid edit. A looping binding should lose
+        # its pending quit and leave the next callback usable.
+        recovered = """local k = kibernon
+k.engine("floating")
+k.bind("F5", function() k.quit() while true do end end)
+k.bind("F6", function() k.zoom(2) k.move(37, -21) end)
+"""
+        start = len(read(h.log))
+        h.config.write_text(recovered)
+        wait(lambda: "Reloaded" in read(h.log)[start:], "valid edit after error was ignored")
+        h.wheel(4, center)
+        half.check(locate(h.shot("E11-unbound")))
+        h.key("F5")
+        wait(lambda: f"{h.config}:3:" in read(h.log)[start:], "looping callback did not time out")
+        h.move(*center)
+        h.key("F6")
+        original.shift(-37, 21).check(locate(h.shot("E11-recovered")))
+    return "rebound zoom, rejected 4 bad edits, recovered and interrupted a looping callback"
 
 
 def e12():
