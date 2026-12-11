@@ -97,14 +97,17 @@ def e2():
 def e3():
     cases = [
         ('kibernon.layouts({"us"})', 1, "missing engine"),
-        ('-- invalid\nkibernon.engine("absent")', 2, "engine"),
+        ('-- invalid\nkibernon.engine("absent")', 2, "unknown engine"),
     ]
     with session("E3") as h:
         for text, line, reason in cases:
             h.config.write_text(text)
-            offset = h.log.stat().st_size
+            offset = len(read(h.log))
             proc = h.spawn(BIN, "--config", h.config)
-            require(proc.wait(timeout=4) > 0, "invalid config accepted or process crashed")
+            wait(lambda: h.listening() or proc.poll() is not None,
+                 f"no response to {reason}", 4)
+            require(proc.poll() is not None and proc.returncode != 0, f"accepted {reason}")
+            require(proc.returncode > 0, f"crash on {reason}")
             message = read(h.log)[offset:]
             require(f"{h.config.name}:{line}:" in message and reason in message.lower(),
                     f"missing diagnostic for {reason}: {message.strip()}")
@@ -392,9 +395,64 @@ k.autostart({{{TERMINAL}}})
     return "autostarted foot, F9 switched ru → us → ru"
 
 
+def frame_intervals(log):
+    """Pair wl_surface.frame requests with their actual server callback times."""
+    requests = {}
+    samples = {}
+    pattern = r"wl_surface#(\d+)\.frame\(new id wl_callback#(\d+)|wl_callback#(\d+)\.done\((\d+)"
+    for surface, callback, done, stamp in re.findall(pattern, log):
+        if callback:
+            requests[callback] = surface
+        elif done in requests:
+            samples.setdefault(requests.pop(done), []).append(int(stamp))
+    # Skip startup and count only regularly redrawn surfaces, excluding the cursor.
+    intervals = [np.diff(times[5:]) for times in samples.values() if len(times) >= 25]
+    require(len(intervals) == 30, f"only {len(intervals)} repainting surfaces")
+    return np.concatenate(intervals)
+
+
+def e15():
+    config = CONFIG + f"""
+k.bind("Super+L", "spawn", {argv("python", PROBE, "load")})
+k.bind("Super+Right", "move", 760, 0)
+k.bind("Super+Left", "move", -3800, 520)
+k.bind("Super+End", "move", -1810, -960)
+"""
+    with session("E15", config) as h:
+        h.mod("l")
+        for i in range(30):
+            if i:
+                # Each new window is near the current camera. Move to a new
+                # patch of space, continuing on the next row every six opens.
+                h.mod("Right" if i % 6 else "Left")
+                h.key("n")
+            h.expect("load.count", str(i + 1))
+            native = visible(h, (20 + 7 * i, 88, 176))
+        h.mod("End")
+        h.wheel(5, (640, 400))
+        h.wheel(5, (640, 400))
+        image = h.shot("E15")
+        bounds = [locate(image, (20 + 7 * i, 88, 176)) for i in range(30)]
+        require(all(box and abs(box.w - native.w / 4) <= 1 and abs(box.h - native.h / 4) <= 1
+                    for box in bounds), "not all thirty windows are fully visible at 0.25x")
+        trace = h.dir / "callbacks.log"
+        start = trace.stat().st_size
+        h.key("space")
+        wait(lambda: h.marker("load.repaints"), "too few frames to measure", 45)
+        repaint = h.shot("E15-repaint")
+        for box in bounds:
+            center = box.point(box.w // 2, box.h // 2)
+            require(image.getpixel(center) != repaint.getpixel(center),
+                    "client repaint did not reach the host")
+        intervals = frame_intervals(read(trace)[start:])
+        median, p95 = np.percentile(intervals, (50, 95))
+        return (f"30 visible GTK windows at 0.25x, {median:g} ms median frame interval, "
+                f"{p95:g} ms p95 over {len(intervals)} Wayland callback intervals")
+
+
 def main():
     names = sys.argv[1:] or os.environ.get("KIBERNON_CHECKS", "").replace(",", " ").split()
-    cases = {f"E{i}": globals()[f"e{i}"] for i in range(1, 15)}
+    cases = {f"E{i}": globals()[f"e{i}"] for i in range(1, 16)}
     if names and not set(names).issubset(cases):
         sys.exit("Expected experiment names, for example E4 E9")
     FRAMES.mkdir(parents=True, exist_ok=True)

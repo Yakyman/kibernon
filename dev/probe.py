@@ -135,7 +135,8 @@ def load():
         paint(cr, (20 + 7 * index, 88, 176))
         cr.rectangle(32, 32, widget.get_allocated_width() - 64, widget.get_allocated_height() - 64)
         cr.clip()
-        paint(cr, ((frames * 5 + index) % 255, 158, 98))
+        red = 50 + (frames * 5 + index) % 200 if frames else index
+        paint(cr, (red, 158, 98))
 
     def key(widget, event):
         if event.keyval == Gdk.KEY_n:

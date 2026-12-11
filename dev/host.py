@@ -82,6 +82,9 @@ class Host:
         self.env["WAYLAND_DISPLAY"] = HOST_NAME
         self.move(8, 8)
 
+    def listening(self):
+        return any(path.is_socket() for path in self.dir.glob("wayland-*"))
+
     def start(self, config):
         options = []
         if config is not None:
@@ -91,7 +94,7 @@ class Host:
 
         def ready():
             require(self.proc.poll() is None, f"startup exited with {self.proc.returncode}")
-            return any(path.is_socket() for path in self.dir.glob("wayland-*"))
+            return self.listening()
 
         wait(ready, "Kibernon did not open a Wayland socket")
         time.sleep(0.15)
