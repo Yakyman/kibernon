@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import traceback
 
 import numpy as np
@@ -82,7 +83,7 @@ def e1():
 
 def e2():
     with session("E2", None) as h:
-        require("default" in read(h.log).lower(), "no default config notice")
+        require("embedded default config" in read(h.log).lower(), "no default config notice")
         image = h.shot("E2")
         points = stars(image)
         require(np.mean(np.asarray(image).max(axis=2) == 0) > 0.94, "sky is not black")
@@ -196,9 +197,204 @@ def e7():
     return f"window +200 px, measured star shifts {peaks} px, arrow key returned"
 
 
+def grab(h, delta, resize, name):
+    right, bottom = visible(h).corner()
+    h.move(right - 24, bottom - 24)
+    h.x("keydown", "Super_L")
+    if resize:
+        h.x("keydown", "Shift_L")
+    h.x("mousedown", 1)
+    # Sample in-flight motion, before a button release can snap the window.
+    for dx, dy in [(delta[0] // 2, delta[1] // 2), delta]:
+        h.move(right - 24 + dx, bottom - 24 + dy)
+        target = (right + dx, bottom + dy)
+        wait(lambda: visible(h).corner() == target, f"grab missed {target}", 2)
+    h.screen().save(FRAMES / (name + ".png"))
+    h.x("mouseup", 1)
+    if resize:
+        h.x("keyup", "Shift_L")
+    h.x("keyup", "Super_L")
+
+
+def e8():
+    for z, button in ((1, None), (0.5, 5), (2, 4)):
+        name = f"E8-{z}x"
+        with session("E8", CONFIG) as h:
+            original = board(h)
+            right, bottom = original.corner()
+            anchor = (right - 44, bottom - 44)
+            if button:
+                h.wheel(button, anchor)
+            view = locate(h.shot(name + "-before"))
+            require(view.corner() == original.zoom(anchor, z).corner(), "wrong zoom for grab")
+            grab(h, (40, 24), False, name + "-drag")
+            grab(h, (48, 32), True, name + "-resize")
+            if button:
+                h.wheel(9 - button, anchor)
+            # Undo only the camera transform. This also exposes the far corner at 2x.
+            expected = original.shift(round(40 / z), round(24 / z))
+            expected = expected._replace(w=original.w + round(48 / z),
+                                         h=original.h + round(32 / z))
+            expected.check(locate(h.shot(name + "-result")))
+    return "drag and resize tracked the pointer during each grab at 1x, 0.5x and 2x"
+
+
+def e9():
+    config = CONFIG.replace(argv("python", PROBE, "board"),
+                            argv("env", "WAYLAND_DEBUG=client", "python", PROBE, "board"))
+    for z, button in ((1, None), (0.5, 5), (2, 4)):
+        with session("E9", config) as h:
+            window = board(h)
+            original = visible(h, TARGET)
+            anchor = window.point(140, 120)
+            if button:
+                h.wheel(button, anchor)
+            name = f"E9-{z}x"
+            target = locate(h.shot(name + "-before"), TARGET)
+            original.zoom(anchor, z).check(target, 2)
+            h.click(3, target.point(28, 20, z))
+            menu = visible(h, MENU)
+            require(".get_popup(" in read(h.log), "GTK did not open an xdg_popup")
+            Box(target.x, target.y + target.h, round(152 * z), round(52 * z)).check(menu, 2)
+            h.screen().save(FRAMES / (name + ".png"))
+            h.move(*menu.point(12, 12, z))
+            # GTK suppresses accidental activation immediately after the menu opens.
+            time.sleep(0.35)
+            h.click(1, menu.point(42, 24, z))
+            h.expect("board.selection", "yes")
+            wait(lambda: locate(h.screen(), MENU) is None, "popup remained after selection")
+    return "GTK xdg_popup anchored, sized and selectable at 1x, 0.5x and 2x"
+
+
+def e10():
+    with session("E10", CONFIG) as h:
+        first = board(h)
+        h.mod("a")
+        visible(h, ALT)
+        h.shot("E10-two")
+        h.click(1, first.point(14, 14))
+        h.shot("E10-focused")
+        h.mod("q")
+        h.expect("board.closed", "yes")
+        after = h.shot("E10")
+        require(not locate(after) and locate(after, ALT), "wrong window survived close")
+        h.mod("Shift_L+Escape")
+        require(h.proc.wait(timeout=4) == 0, "unclean compositor exit")
+    return "selected the lower window, closed only it, then quit with status 0"
+
+
+def e11():
+    with session("E11", CONFIG) as h:
+        original = board(h)
+        center = original.point(original.w // 2, original.h // 2)
+        half = original.zoom(center, 0.5)
+        h.wheel(5, center)
+        half.check(locate(h.shot("E11-old")))
+        h.wheel(4, center)
+        updated = CONFIG.replace("Super+WheelDown", "Super+J")
+        edit = h.dir / "edit.lua"
+        edit.write_text(updated)
+        edit.replace(h.config)
+        wait(lambda: "Reloaded" in read(h.log), "no config reload")
+        h.wheel(5, center)
+        original.check(locate(h.shot("E11-disabled")))
+        h.move(*center)
+        h.mod("j")
+        half.check(locate(h.shot("E11-new")))
+        # A malformed script, invalid action, omitted engine and unbounded
+        # computation must leave the same live binding in place.
+        bad = [
+            ('local k = kibernon\nk.engine("floating")\nerror("edit failed")', 3),
+            ('kibernon.engine("floating")\nkibernon.bind("F1", "zoom", -1)', 2),
+            ('kibernon.layouts({"us"})', 1),
+            ('kibernon.engine("floating")\nwhile true do end', 2),
+        ]
+        for i, (text, line) in enumerate(bad):
+            start = len(read(h.log))
+            h.config.write_text(text)
+            diagnostic = f"{h.config}:{line}:"
+            wait(lambda: diagnostic in read(h.log)[start:], f"missing {diagnostic}")
+            h.wheel(4, center)
+            original.check(locate(h.shot(f"E11-{i}-restore")))
+            h.move(*center)
+            h.mod("j")
+            half.check(locate(h.shot(f"E11-{i}-retained")))
+            require(h.proc.poll() is None, "process exited during config reload")
+    return "new shortcut applied, old disabled, 4 bad edits reported and rejected"
+
+
+def e12():
+    config = CONFIG + """
+k.bind("Super+Right", "move", 10000000, 0)
+k.bind("Super+Left", "move", -9999917, 0)
+k.bind("Super+Up", "move", 1, -1)
+k.bind("Super+Down", "move", -1, 1)
+"""
+    with session("E12", config) as h:
+        h.mod("a")
+        origin = visible(h, ALT)
+        h.mod("Right")
+        require(not locate(h.shot("E12-away"), ALT), "origin window did not leave the output")
+        window = board(h)
+        target = visible(h, TARGET)
+        anchor = window.point(140, 120)
+        h.wheel(4, anchor)
+        first = h.shot("E12-a")
+        expected = target.zoom(anchor, 2)
+        expected.check(locate(first, TARGET), 2)
+        # A single output pixel now spans half a world pixel. Rounding world
+        # coordinates to f32 at ten million loses precisely this displacement.
+        h.mod("Up")
+        moved = h.shot("E12-step")
+        locate(first, TARGET).shift(-1, 1).check(locate(moved, TARGET))
+        h.mod("Down")
+        second = h.shot("E12-b")
+        require(first.tobytes() == second.tobytes(), "round trip changed output pixels")
+        h.wheel(5, anchor)
+        h.mod("Left")
+        back = h.shot("E12-return")
+        origin.shift(-83, 0).check(locate(back, ALT))
+        require(not locate(back), "distant window remained at the origin")
+    return "10,000,000 px out, half-pixel world step, identical frames after return"
+
+
+def e13():
+    config = CONFIG + f"""
+k.bind("Super+P", "spawn", {argv("python", PROBE, "pixels")})
+k.bind("Super+Right", "move", 73.375, -38.625)
+"""
+    with session("E13", config) as h:
+        h.mod("p")
+        box = visible(h)
+        h.mod("Right")
+        frame = h.shot("E13")
+        moved = locate(frame)
+        box.shift(-73, 39).check(moved, 1)
+        with Image.open(h.dir / "sent.png") as source:
+            source = source.convert("RGB")
+        source.save(FRAMES / "E13-source.png")
+        captured = frame.crop(moved.crop())
+        require(captured.size == source.size, "window dimensions changed")
+        different = int(np.any(np.asarray(captured) != np.asarray(source), axis=2).sum())
+        require(not different, f"{different} window pixels differ from the client image")
+    return f"all {source.width * source.height:,} client pixels equal at 1x after fractional pan"
+
+
+def e14():
+    config = f"""local k = kibernon
+k.engine("floating")
+k.layouts({{"ru","us"}})
+k.bind("F9", "layout")
+k.autostart({{{TERMINAL}}})
+"""
+    with session("E14", config) as h:
+        terminal(h, "E14", ["f", "F9", "f", "F9", "f"], "аfа")
+    return "autostarted foot, F9 switched ru → us → ru"
+
+
 def main():
     names = sys.argv[1:] or os.environ.get("KIBERNON_CHECKS", "").replace(",", " ").split()
-    cases = {f"E{i}": globals()[f"e{i}"] for i in range(1, 8)}
+    cases = {f"E{i}": globals()[f"e{i}"] for i in range(1, 15)}
     if names and not set(names).issubset(cases):
         sys.exit("Expected experiment names, for example E4 E9")
     FRAMES.mkdir(parents=True, exist_ok=True)
