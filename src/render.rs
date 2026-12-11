@@ -1,0 +1,136 @@
+use std::time::Instant;
+
+use kibernon::{camera::Screen, space::Space};
+use smithay::{
+    backend::{
+        renderer::{
+            damage::OutputDamageTracker,
+            element::{
+                AsRenderElements, memory::MemoryRenderBufferRenderElement, render_elements,
+                surface::WaylandSurfaceRenderElement, utils::RescaleRenderElement,
+            },
+            gles::GlesRenderer,
+        },
+        winit::{WinitEventLoop, WinitGraphicsBackend, init_from_attributes},
+    },
+    desktop::space::SpaceElement,
+    output::{Mode, Output, PhysicalProperties, Subpixel},
+    reexports::winit::{dpi::LogicalSize, window::Window},
+    utils::{Physical, Rectangle, Size, Transform},
+};
+
+use crate::{Result as AppResult, sky::Sky};
+
+render_elements! {
+    Scene<=GlesRenderer>;
+    Surface=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Sky=MemoryRenderBufferRenderElement<GlesRenderer>,
+}
+
+pub struct Renderer {
+    pub backend: WinitGraphicsBackend<GlesRenderer>,
+    pub output: Output,
+    damage: OutputDamageTracker,
+    sky: Sky,
+    start: Instant,
+}
+
+impl Renderer {
+    pub fn new() -> AppResult<(Self, WinitEventLoop)> {
+        let attrs = Window::default_attributes()
+            .with_title("Kibernon")
+            .with_inner_size(LogicalSize::new(1280, 800))
+            .with_decorations(false);
+        let (backend, events) = init_from_attributes(attrs)?;
+        let output = Output::new(
+            "nested".to_string(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Kibernon".into(),
+                model: "Nested".into(),
+            },
+        );
+        Self::resize(&output, backend.window_size());
+        let damage = OutputDamageTracker::from_output(&output);
+        Ok((
+            Self {
+                backend,
+                output,
+                damage,
+                sky: Sky::default(),
+                start: Instant::now(),
+            },
+            events,
+        ))
+    }
+
+    pub fn resize(output: &Output, size: Size<i32, Physical>) {
+        let mode = Mode {
+            size,
+            refresh: 60_000,
+        };
+        output.change_current_state(
+            Some(mode),
+            Some(Transform::Flipped180),
+            None,
+            Some((0, 0).into()),
+        );
+        output.set_preferred(mode);
+    }
+
+    pub fn draw(&mut self, space: &Space) -> AppResult<()> {
+        let camera = space.camera;
+        if camera.size.is_empty() {
+            return Ok(());
+        }
+        let age = self.backend.buffer_age().unwrap_or(0);
+        let (renderer, mut fb) = self.backend.bind()?;
+        let mut elements = Vec::new();
+        for view in space.stack.iter().rev() {
+            let root = space.root_pixel(view);
+            let visible = Rectangle::new(
+                (Screen::default() - root).to_logical(camera.zoom),
+                camera.size.to_f64().to_logical(camera.zoom),
+            );
+            let bounds = view.window.bbox_with_popups().to_f64();
+            let Some(overlap) = visible.intersection(bounds) else {
+                view.window.output_leave(&self.output);
+                continue;
+            };
+            view.window.output_enter(&self.output, overlap.to_i32_up());
+            // Scale the complete surface tree, including popup offsets, about
+            // the snapped root. The output and the sky stay at device scale.
+            let root = root.to_i32_round();
+            let surfaces: Vec<WaylandSurfaceRenderElement<_>> =
+                view.window.render_elements(renderer, root, 1.0.into(), 1.0);
+            elements.extend(surfaces.into_iter().map(|element| {
+                Scene::Surface(RescaleRenderElement::from_element(
+                    element,
+                    root,
+                    camera.zoom,
+                ))
+            }));
+        }
+        let origin = (camera.origin.x, camera.origin.y);
+        elements.push(Scene::Sky(self.sky.element(
+            renderer,
+            camera.size,
+            origin,
+            camera.zoom,
+        )?));
+        let result =
+            self.damage
+                .render_output(renderer, &mut fb, age, &elements, [0.0, 0.0, 0.0, 1.0])?;
+        drop(fb);
+        if let Some(damage) = result.damage {
+            self.backend.submit(Some(damage))?;
+        }
+        let now = self.start.elapsed();
+        for view in &space.stack {
+            view.window
+                .send_frame(&self.output, now, None, |_, _| Some(self.output.clone()));
+        }
+        Ok(())
+    }
+}
