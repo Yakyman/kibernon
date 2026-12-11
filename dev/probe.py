@@ -1,0 +1,193 @@
+"""A native GTK client with visible mouse targets, a menu and a scroll pane."""
+
+import os
+from pathlib import Path
+import sys
+import time
+
+
+def record(key, value):
+    path = folder / f"{mode}.{key}"
+    path.with_suffix(".new").write_text(str(value))
+    path.with_suffix(".new").replace(path)
+
+
+def terminal():
+    """The terminal driver echoes the input, then delivers it here as a line."""
+    print("Type here", flush=True)
+    record("line", input())
+    time.sleep(90)
+
+
+def paint(cr, color):
+    cr.set_source_rgb(*(v / 255 for v in color))
+    cr.paint()
+
+
+def panel(width, height, color):
+    area = Gtk.DrawingArea()
+    area.set_size_request(width, height)
+    area.connect("draw", lambda _, cr: paint(cr, color))
+    return area
+
+
+def controls(window, overlay):
+    fixed = Gtk.Fixed()
+    overlay.add_overlay(fixed)
+    button = panel(72, 48, (51, 212, 141))
+    button.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    fixed.put(button, 80, 76)
+
+    def press(widget, event):
+        if event.button == 1:
+            record("click", f"{event.x} {event.y}")
+        if event.button == 3:
+            menu = Gtk.Menu()
+            menu.set_reserve_toggle_size(False)
+            menu.attach_to_widget(widget, None)
+            item = Gtk.MenuItem()
+            item.add(panel(152, 52, (251, 207, 37)))
+            item.connect("activate", lambda _: record("selection", "yes"))
+            menu.append(item)
+            menu.show_all()
+            rect = Gdk.Rectangle()
+            rect.width = widget.get_allocated_width()
+            rect.height = widget.get_allocated_height()
+            menu.popup_at_rect(widget.get_window(), rect, Gdk.Gravity.SOUTH_WEST,
+                               Gdk.Gravity.NORTH_WEST, event)
+        return True
+
+    button.connect("button-press-event", press)
+    entry = Gtk.Entry()
+    entry.set_width_chars(12)
+    entry.connect("changed", lambda widget: record("entry", widget.get_text()))
+    fixed.put(entry, 184, 80)
+
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_overlay_scrolling(False)
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.ALWAYS)
+    scroll.set_size_request(264, 112)
+    rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    for i in range(32):
+        rows.pack_start(panel(220, 24, (198, 54 + i * 6, 231 - i * 6)), False, False, 0)
+    scroll.add(rows)
+    scroll.get_vadjustment().connect("value-changed", lambda a: record("offset", a.get_value()))
+    fixed.put(scroll, 80, 156)
+    window.set_focus(None)
+
+
+def reference(widget, cr):
+    """Send the same opaque image to the widget and to a lossless reference file."""
+    import numpy as np
+
+    width = widget.get_allocated_width()
+    height = widget.get_allocated_height()
+    surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+    buf = np.frombuffer(surface.get_data(), dtype=np.uint8).reshape(height, width, 4)
+    y, x = np.indices((height, width))
+    buf[:, :, 0] = (x * 97 + y * 19) % 256
+    buf[:, :, 1] = (x ^ y) % 256
+    buf[:, :, 2] = ((x + y) % 2) * 255
+    buf[(x < 8) | (x >= width - 8) | (y < 8) | (y >= height - 8), :3] = [91, 65, 39]
+    surface.mark_dirty()
+    cr.set_source_surface(surface, 0, 0)
+    cr.paint()
+    surface.write_to_png(str(folder / "sent.tmp"))
+    (folder / "sent.tmp").replace(folder / "sent.png")
+
+
+def board():
+    window = Gtk.Window()
+    window.set_decorated(False)
+    window.set_default_size(400, 300)
+    window.connect("destroy", lambda _: (record("closed", "yes"), Gtk.main_quit()))
+
+    overlay = Gtk.Overlay()
+    window.add(overlay)
+    area = Gtk.DrawingArea()
+    overlay.add(area)
+    if mode == "pixels":
+        area.connect("draw", reference)
+    else:
+        color = (39, 65, 91) if mode == "board" else (206, 70, 55)
+        area.connect("draw", lambda _, cr: paint(cr, color))
+        if mode == "board":
+            controls(window, overlay)
+    window.show_all()
+    window.set_focus(None)
+
+
+def load():
+    """n adds a distinct toplevel. Space starts continuous repainting on all."""
+    windows = []
+    frames = 0
+
+    def tick(_, clock):
+        nonlocal frames
+        frames += 1
+        for window in windows:
+            window.queue_draw()
+        if frames == 100:
+            record("repaints", frames)
+        return True
+
+    def draw(widget, cr, index):
+        paint(cr, (20 + 7 * index, 88, 176))
+        cr.rectangle(32, 32, widget.get_allocated_width() - 64, widget.get_allocated_height() - 64)
+        cr.clip()
+        paint(cr, ((frames * 5 + index) % 255, 158, 98))
+
+    def key(widget, event):
+        if event.keyval == Gdk.KEY_n:
+            add()
+        elif event.keyval == Gdk.KEY_space:
+            widget.add_tick_callback(tick)
+        return True
+
+    def add():
+        window = Gtk.Window()
+        window.set_decorated(False)
+        window.set_default_size(400, 300)
+        window.connect("key-press-event", key)
+        area = Gtk.DrawingArea()
+        area.connect("draw", draw, len(windows))
+        window.add(area)
+        windows.append(window)
+        window.show_all()
+        record("count", len(windows))
+
+    add()
+
+
+if __name__ == "__main__":
+    folder = Path(os.environ["KIBERNON_TEST_DIR"])
+    mode = sys.argv[1]
+    record("socket", os.environ["WAYLAND_DISPLAY"])
+    if mode == "terminal":
+        terminal()
+        sys.exit()
+
+    if mode == "load":
+        # Capture only this client's Wayland protocol, independently of the host.
+        with open(folder / "callbacks.log", "w") as stream:
+            os.dup2(stream.fileno(), 2)
+        os.environ["WAYLAND_DEBUG"] = "client"
+    import cairo
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gtk
+
+    settings = Gtk.Settings.get_default()
+    settings.set_property("gtk-enable-animations", False)
+    settings.set_property("gtk-cursor-blink", False)
+    css = Gtk.CssProvider()
+    css.load_from_data(b"menu, menuitem, window.popup, decoration {"
+                       b" padding: 0; margin: 0; border: 0; box-shadow: none; }")
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 900)
+    if mode == "load":
+        load()
+    else:
+        board()
+    Gtk.main()
