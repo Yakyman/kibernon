@@ -1,12 +1,12 @@
 use smithay::{
-    desktop::Window,
+    desktop::{Window, WindowSurfaceType},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Physical, Size},
     wayland::shell::xdg::ToplevelSurface,
 };
 
 use crate::{
-    camera::Camera,
+    camera::{Camera, Screen, World},
     engine::{self, Engine, Placement},
 };
 
@@ -84,5 +84,36 @@ impl Space {
 
     pub fn update(&mut self, id: WindowId, placement: Placement) {
         self.engine.update(id, placement);
+    }
+}
+
+pub struct Hit {
+    pub id: WindowId,
+    pub surface: WlSurface,
+    pub origin: World,
+}
+
+impl Space {
+    /// XDG geometry can exclude margins in the root buffer. Snap that buffer
+    /// once, then use the same pixel origin for drawing and pointer events.
+    pub fn root_pixel(&self, view: &View) -> Screen {
+        let geometry = view.window.geometry();
+        let root = self.placement(view.id).location - geometry.loc.to_f64();
+        let point = self.camera.screen(root);
+        (point.x.round(), point.y.round()).into()
+    }
+
+    pub fn hit(&self, pixel: Screen) -> Option<Hit> {
+        self.stack.iter().rev().find_map(|view| {
+            let root = self.root_pixel(view);
+            let local = (pixel - root).to_logical(self.camera.zoom);
+            let (surface, offset) = view.window.surface_under(local, WindowSurfaceType::ALL)?;
+            let origin = self.camera.world(root) + offset.to_f64();
+            Some(Hit {
+                id: view.id,
+                surface,
+                origin,
+            })
+        })
     }
 }
