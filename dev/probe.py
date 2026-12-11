@@ -24,29 +24,51 @@ def paint(cr, color):
     cr.paint()
 
 
-def panel(width, height, color):
+def panel(width, height, color, label):
+    def draw(_, cr):
+        paint(cr, color)
+        cr.set_source_rgb(0.05, 0.08, 0.11)
+        cr.select_font_face("DejaVu Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(13)
+        cr.move_to(10, height / 2 + 5)
+        cr.show_text(label)
+
     area = Gtk.DrawingArea()
     area.set_size_request(width, height)
-    area.connect("draw", lambda _, cr: paint(cr, color))
+    area.connect("draw", draw)
     return area
 
 
 def controls(window, overlay):
     fixed = Gtk.Fixed()
     overlay.add_overlay(fixed)
-    button = panel(72, 48, (51, 212, 141))
+    button = panel(72, 48, (51, 212, 141), "Click")
     button.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
     fixed.put(button, 80, 76)
 
+    click = None
+
+    def mark(_, cr):
+        if click:
+            x, y = click
+            cr.set_source_rgb(1, 1, 1)
+            cr.rectangle(x - 3, y - 3, 6, 6)
+            cr.fill()
+
+    button.connect("draw", mark)
+
     def press(widget, event):
+        nonlocal click
         if event.button == 1:
+            click = event.x, event.y
+            widget.queue_draw()
             record("click", f"{event.x} {event.y}")
         if event.button == 3:
             menu = Gtk.Menu()
             menu.set_reserve_toggle_size(False)
             menu.attach_to_widget(widget, None)
             item = Gtk.MenuItem()
-            item.add(panel(152, 52, (251, 207, 37)))
+            item.add(panel(152, 52, (251, 207, 37), "Select item"))
             item.connect("activate", lambda _: record("selection", "yes"))
             menu.append(item)
             menu.show_all()
@@ -61,7 +83,7 @@ def controls(window, overlay):
 
     # Unlike the upper-left widget, this one falls outside the unscaled
     # surface bounds when zoomed in around its lower-right corner.
-    edge = panel(56, 40, (60, 174, 251))
+    edge = panel(56, 40, (60, 174, 251), "Edge")
     edge.set_halign(Gtk.Align.END)
     edge.set_valign(Gtk.Align.END)
     edge.set_margin_end(48)
@@ -82,7 +104,8 @@ def controls(window, overlay):
     scroll.set_size_request(264, 112)
     rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     for i in range(32):
-        rows.pack_start(panel(220, 24, (198, 54 + i * 6, 231 - i * 6)), False, False, 0)
+        row = panel(220, 24, (198, 74 + i * 5, 231 - i * 6), f"Row {i + 1}")
+        rows.pack_start(row, False, False, 0)
     scroll.add(rows)
     scroll.get_vadjustment().connect("value-changed", lambda a: record("offset", a.get_value()))
     fixed.put(scroll, 80, 156)

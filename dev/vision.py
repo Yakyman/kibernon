@@ -117,12 +117,17 @@ def zoomed_stars(before, after, center, z):
 
 def parallax(before, after, window, moved):
     """Match peaks on the same scan line and count the supported translations."""
-    a = stars(before, window)
-    b = stars(after, moved)
-    dx = b[:, 0, None] - a[:, 0]
-    dy = b[:, 1, None] - a[:, 1]
+    def scanlines(image, box):
+        x, y = stars(image, box).T
+        # np.nonzero emits the points in row order.
+        counts = np.bincount(y, minlength=image.height)
+        return np.split(x, np.cumsum(counts[:-1]))
+
     extent = before.width
-    support = np.bincount(dx[dy == 0] + extent, minlength=2 * extent + 1)
+    support = np.zeros(2 * extent + 1, dtype=int)
+    for left, right in zip(scanlines(before, window), scanlines(after, moved)):
+        if left.size and right.size:
+            np.add.at(support, right[:, None] - left + extent, 1)
     peaks = [int(i) - extent for i in np.flatnonzero(support >= 10)]
     shift = moved.x - window.x
     require(len(peaks) >= 3 and 0 < min(peaks) <= 0.1 * shift

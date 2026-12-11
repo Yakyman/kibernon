@@ -139,7 +139,8 @@ class Host:
             value = self.marker(filename)
             return value if expected is None or value == expected else None
 
-        return wait(match, f"{filename} did not report {expected!r}")
+        reason = f"missing {filename} event" if expected is None else f"expected {filename} = {expected!r}"
+        return wait(match, reason)
 
     def close(self):
         for proc in reversed(self.processes):

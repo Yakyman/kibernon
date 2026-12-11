@@ -21,7 +21,8 @@ def argv(*args):
 
 
 PROBE = Path(__file__).with_name("probe.py").resolve()
-TERMINAL = argv("foot", "-c", "/dev/null", "-o", "colors-dark.background=131c39",
+TERMINAL = argv("foot", "-c", "/dev/null", "-f", "DejaVu Sans Mono:size=20",
+                "-o", "colors-dark.background=131c39",
                 "-o", "colors-light.background=131c39", "-o", "cursor.blink=no",
                 "python", PROBE, "terminal")
 CONFIG = f"""local k = kibernon
@@ -141,11 +142,13 @@ def click_target(h, target, z):
 def e5():
     with session("E5", CONFIG) as h:
         board(h)
-        click_target(h, visible(h, TARGET), 1)
-        h.shot("E5-click")
+        target = visible(h, TARGET)
+        click_target(h, target, 1)
+        image = h.shot("E5-click")
+        require(image.getpixel(target.point(10, 34)) == (255, 255, 255), "missing click mark")
         h.mod("Return")
-        terminal(h, "E5", ["a", "b", "Menu", "f"], "abа")
-    return "GTK click (10,34), terminal echoed Latin ab and Cyrillic а after Menu"
+        terminal(h, "E5", ["a", "b", "Menu", "z"], "abя")
+    return "GTK click (10,34), terminal echoed Latin ab and Cyrillic я after Menu"
 
 
 def e6():
@@ -284,8 +287,9 @@ def e9():
             h.screen().save(FRAMES / (name + ".png"))
             h.move(*menu.point(12, 12, z))
             # GTK suppresses accidental activation immediately after the menu opens.
-            time.sleep(0.35)
-            h.click(1, menu.point(42, 24, z))
+            time.sleep(0.7)
+            h.move(*menu.point(42, 24, z))
+            h.x("mousedown", 1, "sleep", 0.05, "mouseup", 1)
             h.expect("board.selection", "yes")
             wait(lambda: locate(h.screen(), MENU) is None, "popup remained after selection")
     return "GTK xdg_popup anchored, sized and selectable at 1x, 0.5x and 2x"
@@ -304,7 +308,8 @@ def e10():
         after = h.shot("E10")
         require(not locate(after) and locate(after, ALT), "wrong window survived close")
         h.mod("Shift_L+Escape")
-        require(h.proc.wait(timeout=4) == 0, "unclean compositor exit")
+        wait(lambda: h.proc.poll() is not None, "quit control did not stop Kibernon", 4)
+        require(h.proc.returncode == 0, "unclean compositor exit")
     return "selected the lower window, closed only it, then quit with status 0"
 
 
@@ -413,7 +418,7 @@ k.bind("F9", "layout")
 k.autostart({{{TERMINAL}}})
 """
     with session("E14", config) as h:
-        terminal(h, "E14", ["f", "F9", "f", "F9", "f"], "аfа")
+        terminal(h, "E14", ["z", "F9", "z", "F9", "z"], "яzя")
     return "autostarted foot, F9 switched ru → us → ru"
 
 
