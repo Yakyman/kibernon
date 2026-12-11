@@ -157,14 +157,17 @@ def load():
     """n adds a distinct toplevel. Space starts continuous repainting on all."""
     windows = []
     frames = 0
+    ticks = []
 
     def tick(_, clock):
         nonlocal frames
         frames += 1
+        if frames <= 100:
+            ticks.append(time.monotonic_ns())
         for window in windows:
             window.queue_draw()
         if frames == 100:
-            record("repaints", frames)
+            record("repaints", "\n".join(map(str, ticks)))
         return True
 
     def draw(widget, cr, index):

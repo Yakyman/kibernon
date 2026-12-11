@@ -470,6 +470,8 @@ def frame_intervals(log):
     # Skip startup and count only regularly redrawn surfaces, excluding the cursor.
     intervals = [np.diff(times[5:]) for times in samples.values() if len(times) >= 25]
     require(len(intervals) == 30, f"only {len(intervals)} repainting surfaces")
+    require(all(np.all(dt >= 0) and dt.sum() > 0 for dt in intervals),
+            "frame timestamps stopped advancing or ran backwards")
     return np.concatenate(intervals)
 
 
@@ -500,7 +502,7 @@ k.bind("Super+End", "move", -1810, -960)
         trace = h.dir / "callbacks.log"
         start = trace.stat().st_size
         h.key("space")
-        wait(lambda: h.marker("load.repaints"), "too few frames to measure", 45)
+        ticks = wait(lambda: h.marker("load.repaints"), "too few frames to measure", 45)
         repaint = h.shot("E15-repaint")
         for box in bounds:
             center = box.point(box.w // 2, box.h // 2)
@@ -508,8 +510,12 @@ k.bind("Super+End", "move", -1810, -960)
                     "client repaint did not reach the host")
         intervals = frame_intervals(read(trace)[start:])
         median, p95 = np.percentile(intervals, (50, 95))
+        # The client clock is independent of the server's millisecond stamps.
+        tick_ms = np.diff(np.array(ticks.splitlines(), dtype=np.int64)[5:]) / 1e6
+        require(len(tick_ms) == 94 and np.all(tick_ms > 0), "incomplete client timing sample")
         return (f"30 visible GTK windows at 0.25x, {median:g} ms median frame interval, "
-                f"{p95:g} ms p95 over {len(intervals)} Wayland callback intervals")
+                f"{p95:g} ms p95 over {len(intervals)} Wayland callback intervals, "
+                f"{np.median(tick_ms):.1f} ms median by the client clock")
 
 
 def main():
