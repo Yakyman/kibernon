@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 smithay = { version = "0.7.0", default-features = false, features = ["desktop", "wayland_frontend", "backend_winit"] }
+mlua = { version = "0.12.3", features = ["lua55", "vendored"] }
