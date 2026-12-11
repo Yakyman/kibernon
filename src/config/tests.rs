@@ -112,6 +112,12 @@ fn errors_identify_the_file_and_call_site() {
         "error('broken')",
         "local a = )",
         "while true do end",
+        "while true do pcall(function() while true do end end) end",
+        "setmetatable({}, {__gc = function() while true do end end})",
+        "setmetatable({}, {__close = function() while true do end end})",
+        "getmetatable('').__index = {}",
+        "loadfile('x')",
+        "os.execute()",
     ] {
         let error = compile(&format!("local k = kibernon\n\n{code}\n{ENGINE}"))
             .err()
@@ -162,7 +168,7 @@ fn language_is_lua_55_with_a_restricted_environment_and_memory_limit() {
         r#"
         assert(_VERSION == "Lua 5.5")
         assert(not (os or io or package or require or debug or coroutine))
-        assert(not (load or dofile or loadfile or setmetatable or pcall or xpcall))
+        assert(not (load or dofile or loadfile or getmetatable or setmetatable or pcall or xpcall))
         assert(not (_G.io or string.dump or ("").rep or table.move))
         kibernon.engine("floating")
     "#,
@@ -203,5 +209,21 @@ fn atomic_edits_recover_after_a_bad_file() {
     assert_eq!(
         replacement.actions(&ModifiersState::default(), key("F2")),
         Some(vec![Action::Quit])
+    );
+}
+
+#[test]
+fn documented_example_runs_the_browser_callback() {
+    let docs = include_str!("../../docs/config.md");
+    let (_, examples) = docs.split_once("```lua\n").unwrap();
+    let (source, _) = examples.split_once("\n```").unwrap();
+    let config = compile(source).unwrap();
+    let mods = ModifiersState {
+        logo: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        config.actions(&mods, key("b")),
+        Some(vec![Action::Spawn(vec!["firefox".into()])])
     );
 }
