@@ -2,6 +2,7 @@
 name = "kibernon"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-only"
 
 [dependencies]
 smithay = { version = "0.7.0", default-features = false, features = ["desktop", "wayland_frontend", "backend_winit"] }
