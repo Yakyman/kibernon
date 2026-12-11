@@ -10,6 +10,7 @@ from host import require, wait
 BOARD = (39, 65, 91)
 ALT = (206, 70, 55)
 TARGET = (51, 212, 141)
+EDGE = (60, 174, 251)
 MENU = (251, 207, 37)
 FOOT = (19, 28, 57)
 PHOTO = (240, 131, 33)

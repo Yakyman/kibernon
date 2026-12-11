@@ -58,6 +58,19 @@ def controls(window, overlay):
         return True
 
     button.connect("button-press-event", press)
+
+    # Unlike the upper-left widget, this one falls outside the unscaled
+    # surface bounds when zoomed in around its lower-right corner.
+    edge = panel(56, 40, (60, 174, 251))
+    edge.set_halign(Gtk.Align.END)
+    edge.set_valign(Gtk.Align.END)
+    edge.set_margin_end(48)
+    edge.set_margin_bottom(48)
+    edge.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    edge.connect("button-press-event",
+                 lambda _, e: record("edge", f"{e.x} {e.y}"))
+    overlay.add_overlay(edge)
+
     entry = Gtk.Entry()
     entry.set_width_chars(12)
     entry.connect("changed", lambda widget: record("entry", widget.get_text()))

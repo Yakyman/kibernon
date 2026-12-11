@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 from host import BIN, FRAMES, HOST_NAME, OUT, ROOT, read, require, session, wait
-from vision import ALT, BOARD, FOOT, MENU, PHOTO, TARGET, Box, locate, parallax, stars, visible, zoomed_stars
+from vision import ALT, BOARD, EDGE, FOOT, MENU, PHOTO, TARGET, Box, locate, parallax, stars, visible, zoomed_stars
 
 
 def argv(*args):
@@ -179,6 +179,28 @@ def e6():
             region = (*target.point(5, 90, z), *target.point(150, 168, z))
             diff = np.asarray(before.crop(region)) != np.asarray(after.crop(region))
             require(diff.mean() > 0.3, "wheel did not move visible content")
+
+            # A shrunken window must not catch a click beyond its visible edge.
+            if z < 1:
+                right, bottom = locate(after).corner()
+                h.click(1, (right + 12, bottom + 12))
+                h.key("z")
+                h.click(1, target.point(180, 20, z))
+                require(h.marker("board.entry") == "xy", "outside click left focus on window")
+                h.key("End")
+                h.key("q")
+                h.expect("board.entry", "xyq")
+
+            # Keep the opposite corner in view to test surface hit bounds,
+            # separately from coordinate delivery within the selected surface.
+            h.wheel(9 - button, anchor)
+            anchor = box.point(box.w - 72, box.h - 72)
+            h.wheel(button, anchor)
+            edge = locate(h.shot(name + "-corner"), EDGE)
+            Box(box.x + box.w - 104, box.y + box.h - 88, 56, 40).zoom(anchor, z).check(edge, 2)
+            h.click(1, edge.point(18, 20, z))
+            x, y = map(float, h.expect("board.edge").split())
+            require(abs(x - 18) <= 1 and abs(y - 20) <= 1, "lower-right hit missed")
     return f"0.5x and 2x at pointer, input and scrolling, far/near star scale peaks {scales}"
 
 
