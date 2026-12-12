@@ -454,7 +454,7 @@ k.autostart({{{TERMINAL}}})
     return "autostarted foot, F9 switched ru → us → ru"
 
 
-def frame_intervals(log):
+def frame_intervals(log, minimum=25, skip=5):
     """Pair wl_surface.frame requests with their actual server callback times."""
     requests = {}
     samples = {}
@@ -465,7 +465,7 @@ def frame_intervals(log):
         elif done in requests:
             samples.setdefault(requests.pop(done), []).append(int(stamp))
     # Skip startup and count only regularly redrawn surfaces, excluding the cursor.
-    intervals = [np.diff(times[5:]) for times in samples.values() if len(times) >= 25]
+    intervals = [np.diff(times[skip:]) for times in samples.values() if len(times) >= minimum]
     require(len(intervals) == 30, f"only {len(intervals)} repainting surfaces")
     require(all(np.all(dt >= 0) and dt.sum() > 0 for dt in intervals),
             "frame timestamps stopped advancing or ran backwards")
@@ -522,24 +522,44 @@ def e15():
                 f"{np.median(tick_ms):.1f} ms median by the client clock")
 
 
+def experiment(name):
+    if name.startswith("E"):
+        return globals()[name.lower()]()
+    if name in ("F2", "F3", "F4", "F14"):
+        import activation as tests
+    elif name in ("F5", "F13"):
+        import apps as tests
+    else:
+        import movement as tests
+    return getattr(tests, name.lower())()
+
+
 def main():
-    names = sys.argv[1:] or os.environ.get("KIBERNON_CHECKS", "").replace(",", " ").split()
-    cases = {f"E{i}": globals()[f"e{i}"] for i in range(1, 16)}
-    if names and not set(names).issubset(cases):
-        sys.exit("Expected experiment names, for example E4 E9")
+    earlier = [f"E{i}" for i in range(1, 16)]
+    cases = earlier + [f"F{i}" for i in range(1, 16)]
+    names = sys.argv[1:] or os.environ.get("KIBERNON_CHECKS", "").replace(",", " ").split() or cases
+    if not set(names).issubset(cases):
+        sys.exit("Expected experiment names, for example E4 F3")
+    if "F1" in names:
+        # Always run the complete regression suite first, exactly once.
+        names = earlier + ["F1"] + [n for n in names if n not in earlier and n != "F1"]
     FRAMES.mkdir(parents=True, exist_ok=True)
-    failed = False
-    for name in names or cases:
+    failed = []
+    for name in names:
         try:
-            detail = cases[name]()
+            if name == "F1":
+                require(not failed, "failed regressions " + ", ".join(failed))
+                detail = "E1–E15 passed including the release build and Rust tests"
+            else:
+                detail = experiment(name)
             print(f"PASS {name} {detail}", flush=True)
         except Exception as error:
-            failed = True
+            failed.append(name)
             message = " ".join(str(error).split()) or type(error).__name__
             print(f"FAIL {name} {message}", flush=True)
             with (OUT / f"{name}.log").open("a") as log:
                 traceback.print_exc(file=log)
-    return int(failed)
+    return int(bool(failed))
 
 
 if __name__ == "__main__":
