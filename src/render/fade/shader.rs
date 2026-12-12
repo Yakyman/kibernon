@@ -135,7 +135,7 @@ pub(super) fn parameters(
 }
 
 // Some drivers compile each combination of shader and framebuffer on
-// first draw. Exercise both passes before a movement starts its clock.
+// first draw. Exercise each pass before a movement starts its clock.
 fn warm_up(
     renderer: &mut GlesRenderer,
     output: &mut GlesTarget<'_>,
@@ -163,20 +163,28 @@ fn warm_up(
         let _ = frame.finish()?;
     }
     let (_, uniforms) = parameters(sample, sample, sample, 0.5, [1.0; 2]);
-    let mut frame = renderer.render(output, area.size, Transform::Flipped180)?;
-    frame.render_texture_from_to(
-        &pair,
-        Rectangle::from_size(size.to_f64()),
-        area,
-        &[area],
-        &[],
-        Transform::Normal,
-        1.0,
-        Some(program),
-        &uniforms,
-    )?;
-    let _ = frame.finish()?;
-    Ok(())
+    let mut snapshot: GlesTexture = renderer.create_buffer(Fourcc::Abgr8888, size)?;
+    let mut target = renderer.bind(&mut snapshot)?;
+    let mut draw = |target: &mut GlesTarget<'_>, transform| -> Result<(), GlesError> {
+        let mut frame = renderer.render(target, area.size, transform)?;
+        frame.render_texture_from_to(
+            &pair,
+            Rectangle::from_size(size.to_f64()),
+            area,
+            &[area],
+            &[],
+            Transform::Normal,
+            1.0,
+            Some(program),
+            &uniforms,
+        )?;
+        let _ = frame.finish()?;
+        Ok(())
+    };
+    // Reversing a movement paints the current mixture into another
+    // texture. Its framebuffer format can differ from the output.
+    draw(&mut target, Transform::Normal)?;
+    draw(output, Transform::Flipped180)
 }
 
 #[cfg(test)]
