@@ -1,3 +1,7 @@
+mod projection;
+
+pub use projection::Projection;
+
 use smithay::{
     desktop::{Window, WindowSurfaceType},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -91,28 +95,27 @@ pub struct Hit {
     pub id: WindowId,
     pub surface: WlSurface,
     pub origin: World,
+    pub point: World,
 }
 
 impl Space {
-    /// XDG geometry can exclude margins in the root buffer. Snap that buffer
-    /// once, then use the same pixel origin for drawing and pointer events.
-    pub fn root_pixel(&self, view: &View) -> Screen {
-        let geometry = view.window.geometry();
-        let root = self.placement(view.id).location - geometry.loc.to_f64();
-        let point = self.camera.screen(root);
-        (point.x.round(), point.y.round()).into()
+    pub fn projection(&self, view: &View) -> Projection {
+        let margin = view.window.geometry().loc.to_f64();
+        Projection::floating(self.camera, self.placement(view.id).location, margin)
     }
 
     pub fn hit(&self, pixel: Screen) -> Option<Hit> {
         self.stack.iter().rev().find_map(|view| {
-            let root = self.root_pixel(view);
-            let local = (pixel - root).to_logical(self.camera.zoom);
+            let local = self.projection(view).local(pixel);
             let (surface, offset) = view.window.surface_under(local, WindowSurfaceType::ALL)?;
-            let origin = self.camera.world(root) + offset.to_f64();
+            // Smithay subtracts the surface origin from the event location.
+            // Keep that origin fixed across scale changes, even for a button grab.
+            let root = self.placement(view.id).location - view.window.geometry().loc.to_f64();
             Some(Hit {
                 id: view.id,
                 surface,
-                origin,
+                origin: root + offset.to_f64(),
+                point: root + local,
             })
         })
     }

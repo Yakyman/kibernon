@@ -10,7 +10,7 @@ use smithay::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge,
         wayland_server::protocol::{wl_seat::WlSeat, wl_surface::WlSurface},
     },
-    utils::{IsAlive, Rectangle, SERIAL_COUNTER, Serial},
+    utils::{IsAlive, SERIAL_COUNTER, Serial},
     wayland::shell::xdg::{
         PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
     },
@@ -99,13 +99,8 @@ impl Server {
         };
         // XDG positions are relative to the parent's window geometry,
         // including every parent popup between this one and its toplevel.
-        let camera = self.space.camera;
-        let parent =
-            self.space.placement(view.id).location + get_popup_toplevel_coords(&kind).to_f64();
-        let visible = Rectangle::new(
-            camera.origin - parent,
-            camera.size.to_f64().to_logical(camera.zoom),
-        );
+        let mut visible = self.space.projection(view).visible(self.space.camera.size);
+        visible.loc -= (view.window.geometry().loc + get_popup_toplevel_coords(&kind)).to_f64();
         popup.with_pending_state(|pending| {
             pending.geometry = positioner.get_unconstrained_geometry(visible.to_i32_round());
             pending.positioner = positioner;

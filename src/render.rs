@@ -2,7 +2,7 @@ mod border;
 
 use std::time::Instant;
 
-use kibernon::{camera::Screen, config::Border, space::Space};
+use kibernon::{config::Border, space::Space};
 use smithay::{
     backend::{
         renderer::{
@@ -19,7 +19,7 @@ use smithay::{
     desktop::space::SpaceElement,
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::winit::{dpi::LogicalSize, window::Window},
-    utils::{Physical, Rectangle, Size, Transform},
+    utils::{Physical, Size, Transform},
 };
 
 use crate::{Result as AppResult, sky::Sky};
@@ -94,11 +94,8 @@ impl Renderer {
         let (renderer, mut fb) = self.backend.bind()?;
         let mut elements = Vec::new();
         for view in space.stack.iter().rev() {
-            let root = space.root_pixel(view);
-            let visible = Rectangle::new(
-                (Screen::default() - root).to_logical(camera.zoom),
-                camera.size.to_f64().to_logical(camera.zoom),
-            );
+            let mapping = space.projection(view);
+            let visible = mapping.visible(camera.size);
             let bounds = view.window.bbox_with_popups().to_f64();
             let Some(overlap) = visible.intersection(bounds) else {
                 view.window.output_leave(&self.output);
@@ -107,14 +104,14 @@ impl Renderer {
             view.window.output_enter(&self.output, overlap.to_i32_up());
             // Scale the complete surface tree, including popup offsets, about
             // the snapped root. The output and the sky stay at device scale.
-            let root = root.to_i32_round();
+            let root = mapping.root.to_i32_round();
             let surfaces: Vec<WaylandSurfaceRenderElement<_>> =
                 view.window.render_elements(renderer, root, 1.0.into(), 1.0);
             elements.extend(surfaces.into_iter().map(|element| {
                 Scene::Surface(RescaleRenderElement::from_element(
                     element,
                     root,
-                    camera.zoom,
+                    mapping.scale,
                 ))
             }));
             // Elements are front to back. Keep the mark behind this window
@@ -123,7 +120,7 @@ impl Renderer {
                 let mut bounds = view
                     .window
                     .geometry()
-                    .to_physical_precise_round(camera.zoom);
+                    .to_physical_precise_round(mapping.scale);
                 bounds.loc += root;
                 elements.extend(self.outline.elements(bounds, border).map(Scene::Border));
             }

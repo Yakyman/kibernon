@@ -94,12 +94,15 @@ impl Server {
     pub fn refresh_pointer(&mut self) {
         let pointer = self.seat.get_pointer().unwrap();
         let pixel = self.input.pixel;
-        let world = self.space.camera.world(pixel);
-        let focus = if self.input.grab.is_some() {
+        let hit = if self.input.grab.is_some() {
             None
         } else {
-            self.space.hit(pixel).map(|hit| (hit.surface, hit.origin))
+            self.space.hit(pixel)
         };
+        let world = hit
+            .as_ref()
+            .map_or_else(|| self.space.camera.world(pixel), |hit| hit.point);
+        let focus = hit.map(|hit| (hit.surface, hit.origin));
         if self.input.hover == focus && pointer.current_location() == world {
             return;
         }
