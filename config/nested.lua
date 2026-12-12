@@ -43,17 +43,31 @@ k.bind(mod .. "+B", "spawn", { "sh", "-c", [[
     mkdir -p "$base"
     d="$base/firefox"
     n=0
+    buttons='user_pref("browser.tabs.inTitlebar", 0);'
+    menu='user_pref("ui.key.menuAccessKeyFocuses", false);'
     # Reuse only a profile created here. Skip other directories and links.
     while [ -L "$d" ] || [ -e "$d" ]; do
         marker="$d/.kibernon-nested"
-        if [ ! -L "$d" ] && [ ! -L "$marker" ] && [ -f "$marker" ]; then
+        prefs="$d/user.js"
+        if [ ! -L "$d" ] && [ ! -L "$marker" ] && [ -f "$marker" ] &&
+           [ ! -L "$prefs" ] && { [ ! -e "$prefs" ] || [ -f "$prefs" ]; }; then
+            # Upgrade earlier profiles once, preserving other preferences.
+            if [ ! -e "$prefs" ]; then
+                printf '%s\n' "$buttons" "$menu" > "$prefs"
+            elif ! grep -Fxq "$menu" "$prefs"; then
+                tmp=$(mktemp "$d/user.js.XXXXXX")
+                trap 'rm -f "$tmp"' EXIT
+                cat "$prefs" >> "$tmp"
+                printf '\n%s\n' "$menu" >> "$tmp"
+                mv -T "$tmp" "$prefs"
+            fi
             exec firefox --profile "$d"
         fi
         n=$((n + 1))
         d="$base/firefox-$n"
     done
     mkdir -m 700 "$d"
-    printf '%s\n' 'user_pref("browser.tabs.inTitlebar", 0);' > "$d/user.js"
+    printf '%s\n' "$buttons" "$menu" > "$d/user.js"
     : > "$d/.kibernon-nested"
     exec firefox --profile "$d"
 ]] })
