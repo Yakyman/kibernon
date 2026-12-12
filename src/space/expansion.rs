@@ -175,13 +175,13 @@ impl Space {
         let Some(expansion) = self.expansion.as_mut() else {
             return false;
         };
-        if expansion.fade.waiting() && expansion.travel.duration.is_zero() {
-            return false;
-        }
-        expansion.position = expansion.travel.position(now);
         let fading = expansion
             .fade
             .advance(expansion.travel.start, expansion.travel.duration, now);
+        if expansion.travel.duration.is_zero() && expansion.fade.progress < 1.0 {
+            return fading;
+        }
+        expansion.position = expansion.travel.position(now);
         if expansion.position != expansion.travel.target() || fading {
             return true;
         }

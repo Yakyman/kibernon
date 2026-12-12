@@ -21,6 +21,7 @@ pub struct Fade {
     pub revision: u64,
     pub progress: f64,
     arrival: Option<Instant>,
+    repaint: Option<Instant>,
 }
 
 impl Fade {
@@ -32,6 +33,7 @@ impl Fade {
             revision: 0,
             progress: 0.0,
             arrival: None,
+            repaint: None,
         }
     }
 
@@ -57,6 +59,9 @@ impl Fade {
         {
             self.arrival = Some(now);
         }
+        if !self.waiting() && picture.is_some() {
+            self.repaint = Some(now);
+        }
     }
 
     pub(super) fn advance(&mut self, start: Instant, duration: Duration, now: Instant) -> bool {
@@ -64,11 +69,24 @@ impl Fade {
             // The next client commit will wake the compositor.
             return false;
         };
-        // Finish with the outline for a prompt redraw. Even a buffer received
-        // at the last instant gets at least half a movement to fade in.
-        let remaining = duration.saturating_sub(arrival.saturating_duration_since(start));
+        // A client can paint several temporary layouts at the requested
+        // size while it reflows. Collect that burst behind the old picture.
+        // Bound the interval from the *first* matching buffer so a client
+        // that renders continuously cannot postpone the transition.
+        let reveal = arrival + Duration::from_millis(140);
+        if duration.is_zero() {
+            // No interpolation. A quiet client can switch as soon as its
+            // surface tree has stopped changing for two display intervals.
+            let quiet = self.repaint.unwrap_or(arrival) + Duration::from_millis(40);
+            if now < reveal.min(quiet) {
+                return true;
+            }
+            self.progress = 1.0;
+            return false;
+        }
+        let remaining = duration.saturating_sub(reveal.saturating_duration_since(start));
         let span = remaining.max(duration / 2);
-        self.progress = smooth(now.saturating_duration_since(arrival), span);
+        self.progress = smooth(now.saturating_duration_since(reveal), span);
         self.progress < 1.0
     }
 }
@@ -78,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fade_begins_at_the_resized_commit_even_after_travel() {
+    fn coalesce_early_layouts_and_leave_time_to_blend_even_after_travel() {
         let start = Instant::now();
         let duration = Duration::from_millis(320);
         let before = (720, 480).into();
@@ -94,8 +112,15 @@ mod tests {
             fade.commit(Some(8.into()), Some(after), false, arrival);
             assert!(fade.advance(start, duration, arrival));
             assert_eq!(fade.progress, 0.0);
-            let end = (start + duration).max(arrival + duration / 2);
-            let middle = arrival + (end - arrival) / 2;
+            for ms in [10, 50, 100, 130] {
+                let repaint = arrival + Duration::from_millis(ms);
+                fade.commit(Some(8.into()), Some(after), false, repaint);
+                assert!(fade.advance(start, duration, repaint));
+                assert_eq!(fade.progress, 0.0);
+            }
+            let reveal = arrival + Duration::from_millis(140);
+            let end = (start + duration).max(reveal + duration / 2);
+            let middle = reveal + (end - reveal) / 2;
             fade.commit(Some(8.into()), Some(after), false, middle);
             assert!(fade.advance(start, duration, middle));
             assert_eq!(fade.progress, 0.5);
@@ -110,7 +135,11 @@ mod tests {
         let size = (1280, 800).into();
         let mut fade = Fade::new(2.into(), Rectangle::from_size(size), size);
         fade.commit(Some(2.into()), None, false, now);
-        assert!(!fade.advance(now, Duration::ZERO, now));
+        for ms in [0, 16, 35] {
+            assert!(fade.advance(now, Duration::ZERO, now + Duration::from_millis(ms)));
+            assert_eq!(fade.progress, 0.0);
+        }
+        assert!(!fade.advance(now, Duration::ZERO, now + Duration::from_millis(40)));
         assert_eq!(fade.progress, 1.0);
     }
 
