@@ -306,6 +306,36 @@ def f9():
     return "returned window kept typing and expanded again, pointer motion then switched windows"
 
 
+def expand_with_dialog():
+    with session("F10", TRACED) as h:
+        parent = board(h)
+        h.key("F3")
+        color = (176, 98, 224)
+        dialog = visible(h, color)
+        h.mod("a")
+        other = visible(h, ALT)
+        overlap = other.point(20, 20)
+        h.move(*parent.point(14, 14))
+        at_pixel(h, (parent.x - 1, parent.y + 10), (66, 220, 255))
+        before = h.shot("F10-group-before")
+        require(before.getpixel(overlap) == ALT, "missing overlap over the dialog")
+        h.mod("f")
+        image = expanded(h)
+        require(locate(image, ALT) is None, "another client remained over the expanded parent")
+        dialog.check(locate(image, color))
+        image.save(FRAMES / "F10-group-expanded.png")
+        h.mod("Shift_L+f")
+        reach(h, parent)
+        after = h.shot("F10-group-restored")
+        require(after.tobytes() == before.tobytes(), "dialog stacking changed on return")
+        h.click(1, parent.point(12, 12))
+        at_pixel(h, overlap, color)
+        h.move(*dialog.point(12, 12))
+        h.mod("q")
+        wait(lambda: locate(h.screen(), color) is None, "dialog failed to close")
+        at_pixel(h, other.point(480, 300), BOARD).save(FRAMES / "F10-group-raised.png")
+
+
 def f10():
     with session("F10", TRACED) as h:
         board(h)
@@ -317,6 +347,9 @@ def f10():
         target.zoom(anchor, 8).check(locate(zoomed, TARGET), 8)
         h.mod("f")
         expanded(h)
+        h.click(3, (108, 96))
+        visible(h, MENU)
+        h.screen().save(FRAMES / "F10-menu.png")
         h.mod("a")
         above = visible(h, ALT)
         require((above.w, above.h) == tuple(map(int, h.expect("alt.size").split())),
@@ -324,6 +357,7 @@ def f10():
         h.key("u")
         h.expect("alt.keys", "u")
         image = h.screen()
+        require(locate(image, MENU) is None, "menu stayed open over the new client")
         FULL.check(locate(image))
         image.save(FRAMES / "F10-new.png")
         h.mod("f")
@@ -349,7 +383,8 @@ def f10():
         h.move(*dialog.point(14, 14))
         h.key("e")
         h.expect("board.dialog", "de")
-    return "8x view, new client and transient dialog at 1:1, typed in both, dialog survived parent click"
+    expand_with_dialog()
+    return "8x view, new client took keys from open menu, transient stayed above its parent at 1:1"
 
 
 def f11():
