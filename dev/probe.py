@@ -2,18 +2,26 @@
 
 import os
 from pathlib import Path
+import signal
 import sys
 import time
 
 
 def record(key, value):
     path = folder / f"{mode}.{key}"
-    path.with_suffix(".new").write_text(str(value))
-    path.with_suffix(".new").replace(path)
+    temp = path.with_name(path.name + ".new")
+    temp.write_text(str(value))
+    temp.replace(path)
 
 
 def terminal():
     """The terminal driver echoes the input, then delivers it here as a line."""
+    def report_size(*_):
+        columns, rows = os.get_terminal_size()
+        record("size", f"{columns} {rows}")
+
+    signal.signal(signal.SIGWINCH, report_size)
+    report_size()
     print("Type here", flush=True)
     record("line", input())
     time.sleep(90)
@@ -132,11 +140,31 @@ def reference(widget, cr):
     (folder / "sent.tmp").replace(folder / "sent.png")
 
 
+def dialog(parent):
+    window = Gtk.Dialog(title="Sample dialog", transient_for=parent, modal=True)
+    window.set_decorated(False)
+    box = window.get_content_area()
+    box.add(panel(240, 80, (176, 98, 224), "Dialog"))
+    entry = Gtk.Entry()
+    entry.connect("changed", lambda widget: record("dialog", widget.get_text()))
+    box.add(entry)
+    window.show_all()
+    entry.grab_focus()
+
+
 def board():
     window = Gtk.Window()
     window.set_decorated(False)
     window.set_default_size(400, 300)
     window.connect("destroy", lambda _: (record("closed", "yes"), Gtk.main_quit()))
+
+    def state(_, event):
+        if event.new_window_state & Gdk.WindowState.FULLSCREEN:
+            record("fullscreen", "yes")
+        return False
+
+    window.connect("window-state-event", state)
+    window.connect("size-allocate", lambda _, size: record("size", f"{size.width} {size.height}"))
 
     overlay = Gtk.Overlay()
     window.add(overlay)
@@ -145,6 +173,19 @@ def board():
     if mode == "pixels":
         area.connect("draw", reference)
     else:
+        letters = []
+
+        def key(_, event):
+            if event.keyval == Gdk.KEY_F3:
+                dialog(window)
+            if Gdk.KEY_a <= event.keyval <= Gdk.KEY_z and not (
+                event.state & Gtk.accelerator_get_default_mod_mask()
+            ):
+                letters.append(chr(event.keyval))
+                record("keys", "".join(letters))
+            return False
+
+        window.connect("key-press-event", key)
         color = (39, 65, 91) if mode == "board" else (206, 70, 55)
         area.connect("draw", lambda _, cr: paint(cr, color))
         if mode == "board":
