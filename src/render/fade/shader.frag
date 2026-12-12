@@ -15,6 +15,7 @@ uniform vec4 newFilter;
 uniform vec2 padding;
 uniform vec2 extent;
 uniform vec4 spread;
+uniform vec2 outputSize;
 varying vec2 v_coords;
 
 // Clamp each tap to its own picture in the shared texture.
@@ -56,7 +57,23 @@ vec4 picture(vec2 origin, vec2 size, vec4 kernel, vec2 shift) {
     p += kernel.zw * (smoothstep(vec2(0.0), vec2(1.0), phase) - phase);
     vec2 radius = kernel.xy;
     if (shift == vec2(0.0)) {
-        return filtered(origin, size, p, radius);
+        vec4 color = filtered(origin, size, p, radius);
+        // Keep broader strokes of text clear as the finest detail softens.
+        // Two-pixel differences vanish on alternating single-pixel stripes.
+        // Limit the correction to the original color to avoid ringing.
+        vec2 weight = vec2(equal(size, outputSize)) * radius * 0.1;
+        if (weight != vec2(0.0)) {
+            vec4 center = sampleAt(origin, size, p);
+            vec2 dx = vec2(2.0, 0.0);
+            vec2 dy = dx.yx;
+            vec4 detail = weight.x * (2.0 * center - sampleAt(origin, size, p - dx)
+                                                   - sampleAt(origin, size, p + dx)) +
+                          weight.y * (2.0 * center - sampleAt(origin, size, p - dy)
+                                                   - sampleAt(origin, size, p + dy));
+            color = clamp(color + detail, min(color, center), max(color, center));
+            color.rgb = min(color.rgb, vec3(color.a));
+        }
+        return color;
     }
     vec2 dx = vec2(shift.x, 0.0);
     vec2 dy = vec2(0.0, shift.y);

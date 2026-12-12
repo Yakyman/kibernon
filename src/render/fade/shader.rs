@@ -31,6 +31,7 @@ pub(super) fn compile(
             UniformName::new("padding", UniformType::_2f),
             UniformName::new("extent", UniformType::_2f),
             UniformName::new("spread", UniformType::_4f),
+            UniformName::new("outputSize", UniformType::_2f),
         ],
     )?;
     warm_up(renderer, output, &program)?;
@@ -56,7 +57,9 @@ fn radius(source: i32, output: i32, strength: f32) -> f32 {
     if source == output {
         0.5 * (1.0 - (17.0_f32 / 35.0).sqrt()) * strength
     } else if source == 2 * output {
-        0.5 + 0.125 * strength
+        // Interpolate from the original two texel centers to the
+        // two-point quadrature nodes of a two-texel box.
+        0.5 + (1.0 / 3.0_f32.sqrt() - 0.5) * strength
     } else {
         let scale = output as f32 / source as f32;
         let reduction = ((1.0 - scale) / 0.45).clamp(0.0, 1.0);
@@ -71,7 +74,9 @@ fn radius(source: i32, output: i32, strength: f32) -> f32 {
 // Ease those towards their texels before the phase starts drifting.
 fn curve(source: i32, output: i32) -> f32 {
     if output == 2 * source {
-        return 1.0;
+        // Move a quarter-texel phase to 3/16. A full cubic would
+        // overshoot the contrast of the neighboring stretched sizes.
+        return 2.0 / 3.0;
     }
     (1.0 - 4.0 * (1.0 - output as f32 / source as f32).abs()).max(0.0)
 }
@@ -90,7 +95,7 @@ pub(super) fn parameters(
     output: Bounds,
     progress: f32,
     sampling: [f32; 2],
-) -> (Padding, [Uniform<'static>; 8]) {
+) -> (Padding, [Uniform<'static>; 9]) {
     let extra = output_padding(before, after, output);
     let dimensions = |area: Bounds| (area.size.w as f32, area.size.h as f32);
     let filter = |area: Bounds, strength| {
@@ -105,6 +110,7 @@ pub(super) fn parameters(
         Uniform::new("before", dimensions(before)),
         Uniform::new("after", dimensions(after)),
         Uniform::new("progress", progress),
+        Uniform::new("outputSize", dimensions(output)),
         Uniform::new("oldFilter", filter(before, sampling[0])),
         Uniform::new("newFilter", filter(after, sampling[1])),
         Uniform::new(
@@ -190,7 +196,7 @@ mod tests {
     fn use_cubic_interpolation_at_native_and_double_scale() {
         assert_eq!(curve(720, 720), 1.0);
         assert_eq!(curve(720, 360), 0.0);
-        assert_eq!(curve(720, 1440), 1.0);
+        assert_eq!(curve(720, 1440), 2.0 / 3.0);
         assert_eq!(curve(720, 1080), 0.0);
         assert!((curve(720, 719) - curve(720, 721)).abs() < 1e-6);
     }
@@ -201,6 +207,7 @@ mod tests {
         // halfway between texels so the taps read one texel apiece.
         assert_eq!(radius(720, 720, 0.0), 0.0);
         assert_eq!(radius(720, 360, 0.0), 0.5);
+        assert_eq!(radius(720, 360, 1.0), 1.0 / 3.0_f32.sqrt());
         assert_eq!(radius(720, 1440, 0.0), 0.0);
         assert!(radius(720, 720, 1.0) > radius(720, 720, 0.5));
         assert_eq!(radius(720, 361, 1.0), 0.5);
