@@ -7,10 +7,18 @@ import time
 
 import numpy as np
 
-from check import CONFIG
+from apps import session_bus
+from check import CONFIG as BASE
 from continuity import outline, rms
 from host import FRAMES, OUT, require, session, wait
 from vision import Box, register
+
+
+CONFIG = BASE + """
+k.border("#42dcff", 3)
+k.bind("Super+F", "expand")
+k.bind("Super+Shift+F", "restore")
+"""
 
 
 def chart():
@@ -44,46 +52,72 @@ def chart():
     Gtk.main()
 
 
+def gray_in(image, box):
+    return image.crop(box.crop()).convert("L", (1 / 3, 1 / 3, 1 / 3, 0))
+
+
 def contrast(gray):
     # Measure sharpness at output resolution, before registration. The narrow
-    # strip at rows 4..13 stays inside the stripes of both stretched layouts.
+    # strip at rows 4..13 stays inside both layouts' stripes on the chart.
     pixels = np.asarray(gray, dtype=np.float32)
     sharp = sum(np.abs(np.diff(pixels, axis=i)).mean() for i in (0, 1))
     return sharp, pixels[4:14, 4:-4].std()
 
 
-def check_steps(name, rows, samples, summary):
+def peak_ratio(values, floor):
+    # Compare a step with its peers, excluding the step itself. A sharpness
+    # ramp over several frames should not look like an isolated jump.
+    ratios = []
+    for i, value in enumerate(values):
+        neighbors = np.concatenate((values[max(i - 8, 0):i], values[i + 1:i + 9]))
+        ratios.append(value / max(floor, np.percentile(neighbors, 90)))
+    return max(ratios)
+
+
+def check_steps(name, rows, samples, summary, duration):
     times, x, y, widths, heights, deltas, sharp, stripes = np.asarray(rows).T
     edges = np.column_stack((x, y, widths, heights))
     changed = (deltas[1:] > 0) | np.diff(edges, axis=0).any(axis=1)
     steps = deltas[1:][changed]
-    require(len(steps) >= 4, f"{name} only {len(steps)} changes")
+    require(len(steps) >= max(4, int(duration * 15)), f"{name} only {len(steps)} changes")
     middle = steps[len(steps) // 4:3 * len(steps) // 4].max()
     detail = np.abs(np.diff(sharp))
     modulation = np.abs(np.diff(stripes))
-    near_half = stripes[widths <= 400].max(initial=0)
+    near_half = stripes[widths <= 400]
+    rgb_ratio = peak_ratio(steps, 0.5)
+    # The chart has much more high-frequency content than ordinary text.
+    # Count an isolated shift above 5% of native detail even on slow runs.
+    native = max(sharp[0], sharp[-1])
+    sharp_ratio = peak_ratio(detail, native / 80)
     summary.write(f"{name} {len(steps)} changes in {times[-1]:.3f}s, "
                   f"{len(samples)} captures, max gap {np.diff(samples).max() * 1000:.1f}ms, "
                   f"first/middle max/last RMS {steps[0]:.2f}/{middle:.2f}/{steps[-1]:.2f}, "
-                  f"peak sharpness/stripe steps {detail.max():.2f}/{modulation.max():.2f}, "
-                  f"stripe deviation near half size {near_half:.2f}\n")
+                  f"peak sharpness/top strip steps {detail.max():.2f}/{modulation.max():.2f}, "
+                  f"peak local RMS/sharpness ratios {rgb_ratio:.2f}/{sharp_ratio:.2f}")
+    if near_half.size:
+        summary.write(f", strip deviation near half size {near_half.max():.2f}")
+    summary.write("\n")
     summary.flush()
     require(len(samples) > samples[-1] * 40 and np.diff(samples).max() < 0.1,
             f"{name} sparse captures")
     require(max(steps[0], steps[-1]) <= middle,
             f"{name} endpoint RMS {steps[0]:.2f}/{steps[-1]:.2f} vs middle {middle:.2f}")
+    require(rgb_ratio < 3, f"{name} isolated RMS jump, ratio {rgb_ratio:.2f}")
+    require(sharp_ratio < 4 and detail.max() < 0.25 * native,
+            f"{name} sharpness step {detail.max():.2f}, peak local ratio {sharp_ratio:.2f}")
     # The stripe band has deviation 127.5 at native size. At 2:1 reduction
     # every pair averages to gray. A 400px output still covers 1.8 source
     # pixels per sample and should retain very little of the native contrast.
-    require(near_half < 20, f"{name} moiré near half size, stripe deviation {near_half:.2f}")
-    require(modulation.max() < 40, f"{name} stripe contrast jumped by {modulation.max():.2f}")
-    require(detail.max() < 14, f"{name} sharpness jumped by {detail.max():.2f}")
+    if near_half.size:
+        require(near_half.max() < 20, f"{name} moiré near half size, deviation {near_half.max():.2f}")
+    require(modulation.max() < 0.4 * max(stripes[0], stripes[-1]),
+            f"{name} top strip contrast jumped by {modulation.max():.2f}")
 
 
 def measure(h, client, name, start, target, seconds, late, trace, summary):
     require(h.screen() == start, f"{name} incorrect starting picture")
     previous, box = start, outline(start)
-    image = start.crop(box.crop()).getchannel("R")
+    image = gray_in(start, box)
     grid = register(start, box)
     rows = [(0, *box, 0, *contrast(image))]
     samples = [0]
@@ -101,7 +135,7 @@ def measure(h, client, name, start, target, seconds, late, trace, summary):
             elapsed = time.monotonic() - begin
             samples.append(elapsed)
             bounds = outline(frame)
-            gray = frame.crop(bounds.crop()).getchannel("R")
+            gray = gray_in(frame, bounds)
             if bounds != box or gray != image:
                 pixels = register(frame, bounds)
                 delta = rms(pixels, grid)
@@ -129,36 +163,67 @@ def measure(h, client, name, start, target, seconds, late, trace, summary):
     for t, x, y, w, hgt, delta, sharp, stripes in rows:
         trace.write(f"{name},{t:.5f},{x},{y},{w},{hgt},{delta:.5f},{sharp:.5f},{stripes:.5f}\n")
     trace.flush()
-    check_steps(name, rows, samples, summary)
+    check_steps(name, rows, samples, summary, seconds)
 
 
-def sampling():
-    config = CONFIG + """
-k.border("#42dcff", 3)
-k.bind("Super+F", "expand")
-k.bind("Super+Shift+F", "restore")
-"""
+def references(h, name):
+    # Emacs can send a blank buffer before its first real repaint. Require
+    # stable pixels for both references, independently of the measured actions.
+    def settled(large):
+        previous, changed = None, time.monotonic()
+
+        def still():
+            nonlocal previous, changed
+            image = h.screen()
+            bounds = outline(image)
+            if (bounds == Box(0, 0, 1280, 800)) != large or bounds.w < 500:
+                return
+            if image != previous:
+                previous, changed = image, time.monotonic()
+            elif time.monotonic() - changed > 0.2 and contrast(gray_in(image, bounds))[0] > 20:
+                return image
+
+        return wait(still, f"{name} did not draw a stable picture", 10)
+
+    small = settled(False)
+    h.mod("f")
+    large = settled(True)
+    h.mod("Shift_L+f")
+    wait(lambda: h.screen() == small, f"{name} did not return")
+    large.save(FRAMES / f"F7-{name}-large.png")
+    small.save(FRAMES / f"F7-{name}-1x.png")
+    return small, large
+
+
+def launch(h, *args):
+    socket = next(p.name for p in h.dir.glob("wayland-*") if p.is_socket())
+    h.move(1279, 799)
+    return h.spawn(*args, env=h.env | {"WAYLAND_DISPLAY": socket})
+
+
+def emacs(trace, summary):
+    with session("F7") as h:
+        session_bus(h)
+        h.start(CONFIG + "k.expand_duration(0)\n")
+        text = h.dir / "text.txt"
+        text.write_text("\n".join(f"{i:04d} " + "A line of text that wraps. " * (4 + i % 3)
+                                  for i in range(100)))
+        client = launch(h, "emacs", "-Q", "--eval", "(blink-cursor-mode -1)", text)
+        small, large = references(h, "emacs")
+        h.reload(CONFIG)
+        measure(h, client, "emacs-320-expand", small, large, 0.32, False, trace, summary)
+        measure(h, client, "emacs-320-restore", large, small, 0.32, False, trace, summary)
+
+
+def stripes(trace, summary):
     floating = Box(280, 160, 720, 480)
-    with (session("F7", config + "k.expand_duration(0)\n") as h,
-          (OUT / "F7-sampling.txt").open("w") as summary,
-          (OUT / "F7-sampling.csv").open("w") as trace):
-        trace.write("case,seconds,x,y,width,height,rgb_rms,sharpness,stripe_deviation\n")
-        socket = next(p.name for p in h.dir.glob("wayland-*") if p.is_socket())
-        client = h.spawn("python", "-B", Path(__file__).resolve(),
-                         env=h.env | {"WAYLAND_DISPLAY": socket})
-        h.move(1279, 799)
-        wait(lambda: outline(h.screen()) == floating, "no floating test chart")
-        small = h.screen()
-        h.mod("f")
-        wait(lambda: outline(h.screen()) == Box(0, 0, 1280, 800), "no expanded test chart")
-        large = h.screen()
+    with session("F7", CONFIG + "k.expand_duration(0)\n") as h:
+        client = launch(h, "python", "-B", Path(__file__).resolve())
+        small, large = references(h, "chart")
+        floating.check(outline(small))
         for reference in (small, large):
-            gray = reference.crop(outline(reference).crop()).getchannel("R")
-            sharp, stripes = contrast(gray)
-            require(sharp > 60 and stripes > 127, "missing native text or stripes")
-        large.save(FRAMES / "F7-chart-large.png")
-        h.mod("Shift_L+f")
-        wait(lambda: h.screen() == small, "test chart did not return")
+            sharp, stripe = contrast(gray_in(reference, outline(reference)))
+            require(sharp > 60 and stripe > 127, "missing native text or stripes")
         for zoom in (1, 0.5):
             if zoom != 1:
                 h.wheel(5, (640, 400))
@@ -166,16 +231,24 @@ k.bind("Super+Shift+F", "restore")
                 time.sleep(0.2)
                 small = h.screen()
                 floating.zoom((640, 400), zoom).check(outline(small))
-            small.save(FRAMES / f"F7-chart-{zoom}x.png")
+                small.save(FRAMES / f"F7-chart-{zoom}x.png")
             for duration in (320, 6000):
-                h.reload(config if duration == 320 else config + f"k.expand_duration({duration})\n")
+                h.reload(CONFIG if duration == 320 else CONFIG + f"k.expand_duration({duration})\n")
                 delayed = duration == 320 and zoom == 0.5
                 for late in ((False, True) if delayed else (False,)):
                     tag = f"chart-{zoom}x-{duration}" + ("-late" if late else "")
                     for action, a, b in (("expand", small, large), ("restore", large, small)):
                         measure(h, client, f"{tag}-{action}", a, b, duration / 1000,
                                 late, trace, summary)
-    return "text and stripes at 1x and 0.5x with default and 6 s movements"
+
+
+def sampling():
+    with ((OUT / "F7-sampling.txt").open("w") as summary,
+          (OUT / "F7-sampling.csv").open("w") as trace):
+        trace.write("case,seconds,x,y,width,height,rgb_rms,sharpness,strip_deviation\n")
+        emacs(trace, summary)
+        stripes(trace, summary)
+    return "Emacs, text and stripes at 1x and 0.5x with default and 6 s movements"
 
 
 if __name__ == "__main__":
