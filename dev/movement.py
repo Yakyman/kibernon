@@ -512,10 +512,18 @@ def f11():
 def f12():
     with session("F12", MOVEMENT) as h:
         window = board(h)
+        still = h.shot("F12-start")
+
+        def returned(name):
+            # Reaching the original bounds can precede the last blended
+            # picture. Require the original frame and check it stays put.
+            wait(lambda: h.screen() == still, "did not restore the floating picture")
+            require(h.shot(name) == still, "restored frame changed again")
+
         h.mod("f")
         expanded(h).save(FRAMES / "F12-old.png")
         h.mod("Shift_L+f")
-        reach(h, window)
+        returned("F12-original-return")
         changed = MOVEMENT.replace(ACTIONS, """
 k.bind("F8", function() k.expand() end)
 k.bind("F9", function() k.restore() end)
@@ -528,11 +536,11 @@ k.bind("Ctrl+MouseMiddle", "restore")
         h.key("F8")
         expanded(h).save(FRAMES / "F12-new.png")
         h.key("F9")
-        reach(h, window)
+        returned("F12-callback-return")
         h.x("keydown", "Control_L", "click", 4, "keyup", "Control_L")
         expanded(h).save(FRAMES / "F12-wheel.png")
         h.x("keydown", "Control_L", "click", 2, "keyup", "Control_L")
-        reach(h, window)
+        returned("F12-button-return")
     return "rebound expand and restore live to callbacks, wheel and button, old key inactive"
 
 
