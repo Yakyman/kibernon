@@ -11,7 +11,6 @@ import tempfile
 from urllib.parse import quote
 
 import numpy as np
-from PIL import Image
 
 from check import argv
 from host import BIN, FRAMES, HOST_NAME, OUT, ROOT, read, require, session, wait
@@ -63,22 +62,35 @@ def mapped(h, name, offset, host=False):
     wait(active, f"{name} did not open at {size} and receive keyboard focus", 15)
 
 
-def navigate(h, page, offset=0):
+def navigate(h, page, offset=0, box=None):
     """Open a local file from the first-run Firefox window using real keys."""
     wait(lambda: "Welcome to Firefox" in read(h.log)[offset:],
          "missing first-run page in the new Firefox profile", 12)
     h.key("Return")
 
     def tabs():
-        # Wait through the splash screen. Both the first and the cascaded
-        # window have tab labels in this part of the display.
-        top = np.asarray(h.screen().crop((340, 164, 750, 232)))[:, :, 0]
-        return (top > 180).mean() > 0.4 and ((20 < top) & (top < 120)).sum() > 200
+        # A bright splash screen or another window behind the browser
+        # must not be mistaken for the tab labels.
+        x, y = (box.x, box.y) if box else (280, 160)
+        image = h.screen()
+        strip = np.asarray(image.crop((x + 8, y + 2, x + 460, y + 36)))
+        if (strip.min(axis=2) > 180).mean() > 0.7 and (strip.max(axis=2) < 120).sum() > 200:
+            return image
 
-    wait(tabs, "Firefox did not show its tabs", 12)
-    h.key("Control_L+l")
-    h.x("type", "--delay", 8, page.as_uri())
-    h.key("Return")
+    first = wait(tabs, "Firefox did not show its tabs", 12)
+    title = re.search(r"<title>([^<]+)</title>", page.read_text())[1]
+    # The first-run page may take focus just as the tabs appear.
+    for attempt in range(2):
+        h.key("Control_L+l")
+        h.x("type", "--delay", 8, page.as_uri())
+        h.key("Return")
+        try:
+            wait(lambda: f'.set_title("{title}' in read(h.log)[offset:],
+                 "Firefox did not open the test page from its address bar", 4)
+            return first
+        except AssertionError:
+            if attempt:
+                raise
 
 
 def capture(h, name, filename, host=False, sky=None):
@@ -245,8 +257,12 @@ def daemon_displays(h):
 
 
 def f13():
+    import browser_keys
+
     config = (ROOT / "config/nested.lua").read_text()
-    for name, key in (("firefox", "b"), ("emacs", "e")):
+    launches = (("firefox", "b", False), ("firefox", "b", True), ("emacs", "e", False))
+    for name, key, earlier in launches:
+        label = f"F13-{name}" + ("-earlier" if earlier else "")
         with session("F13") as h:
             session_bus(h)
             # Both instances inherit the same home, runtime directory and bus.
@@ -259,32 +275,34 @@ def f13():
                                env=h.env, check=True, timeout=5)
             host = h.spawn("firefox", "about:blank") if name == "firefox" else host_emacs(h)
             mapped(h, name, 0, host=True)
-            capture(h, name, f"F13-{name}-host", host=True)
+            capture(h, name, label + "-host", host=True)
             if name == "emacs":
                 displays = daemon_displays(h)
                 require(f'"{HOST_NAME}"' in displays, "missing host Emacs frame")
             h.start(config)
-            sky = np.asarray(h.shot(f"F13-{name}-sky"))
+            sky = np.asarray(h.shot(label + "-sky"))
             require((sky[:, :, 0] == 0).mean() > 0.9, "host still covering Kibernon")
             if name == "firefox":
-                profile = h.dir / ".local/share/kibernon/firefox"
-                require(not profile.exists(), "nested Firefox profile already exists")
+                profile = browser_keys.profile(h.dir, earlier)
+                page = h.dir / "page.html"
+                page.write_text(browser_keys.PAGE)
             offset = len(read(h.log))
             h.key("Alt_L+" + key)
             mapped(h, name, offset)
             if name == "firefox":
-                require(profile.is_dir(), "nested launch did not create the Firefox profile")
-                wait(lambda: "Welcome to Firefox" in read(h.log)[offset:],
-                     "missing first-run page in the new Firefox profile", 12)
-                h.key("Return")  # Continue past the first-run welcome screen.
-            frame = capture(h, name, f"F13-{name}", sky=sky)
+                browser_keys.check_profile(profile, earlier)
+                first = navigate(h, page, offset)
+                first.crop((277, 157, 1003, 235)).save(FRAMES / (label + "-top.png"))
+                wait(lambda: h.screen().getpixel((640, 400)) == (197, 223, 239),
+                     "Firefox did not open the local test page", 10)
+            frame = capture(h, name, label, sky=sky)
             require(host.poll() is None, f"host {name} exited")
             if name == "emacs":
                 require(daemon_displays(h) == displays, "nested launch reused the host Emacs daemon")
             else:
-                Image.fromarray(frame[157:235, 277:1003]).save(FRAMES / "F13-firefox-top.png")
                 # With no buttons the tab search icon still occupies about 116 pixels.
-                area = button_area(frame, width=106)
+                area = max(button_area(np.asarray(first), width=106), button_area(frame, width=106))
                 require(area < 200, f"nested Firefox still has window buttons ({area} dark pixels)")
-    return (f"Alt+B opened a fresh Firefox profile without window buttons ({area} dark pixels), "
+                browser_keys.check_keys(h, label, area)
+    return ("Alt+B opened fresh and earlier Firefox profiles without buttons or an Alt menu, "
             "Alt+E opened Emacs, host browser and daemon kept their windows")
