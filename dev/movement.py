@@ -36,10 +36,16 @@ def reach(h, expected, color=BOARD):
 
 
 def expanded(h):
+    def sample():
+        image = h.screen()
+        # A zoomed-in client can already cover the output before expansion.
+        if (locate(image, TARGET) == Box(80, 76, 72, 48) and
+                locate(image, EDGE) == Box(1176, 712, 56, 40)):
+            return image
+
     h.expect("board.size", "1280 800")
-    frame = reach(h, FULL)
-    Box(80, 76, 72, 48).check(locate(frame, TARGET))
-    Box(1176, 712, 56, 40).check(locate(frame, EDGE))
+    frame = wait(sample, "expanded widgets did not reach their native positions")
+    FULL.check(locate(frame))
     require(not h.marker("board.fullscreen"), "GTK entered fullscreen mode")
     return frame
 
@@ -293,11 +299,18 @@ def f9():
 def f10():
     with session("F10", TRACED) as h:
         board(h)
+        target = visible(h, TARGET)
+        anchor = (390, 260)
+        for _ in range(3):
+            h.wheel(4, anchor)
+        zoomed = h.shot("F10-8x")
+        target.zoom(anchor, 8).check(locate(zoomed, TARGET), 8)
         h.mod("f")
         expanded(h)
         h.mod("a")
         above = visible(h, ALT)
-        require(above.w < FULL.w and above.h < FULL.h, "second window covered the output")
+        require((above.w, above.h) == tuple(map(int, h.expect("alt.size").split())),
+                "new window clipped or scaled")
         h.key("u")
         h.expect("alt.keys", "u")
         image = h.screen()
@@ -313,7 +326,7 @@ def f10():
         expanded(h)
         h.key("F3")
         dialog = visible(h, (176, 98, 224))
-        require(dialog.w >= 240 and dialog.h >= 80, "dialog partly obscured")
+        require(dialog.w >= 240 and dialog.h == 80, "dialog clipped or scaled")
         require(re.search(r"xdg_toplevel#\d+\.set_parent\(xdg_toplevel#\d+\)", read(h.log)),
                 "dialog has no xdg_toplevel parent")
         h.key("d")
@@ -323,7 +336,10 @@ def f10():
         dialog.check(locate(image, (176, 98, 224)))
         h.click(1, (30, 730))
         dialog.check(locate(h.shot("F10-parent-click"), (176, 98, 224)))
-    return "new client and transient GTK dialog visible over expanded parent, both received keys"
+        h.move(*dialog.point(14, 14))
+        h.key("e")
+        h.expect("board.dialog", "de")
+    return "8x view, new client and transient dialog at 1:1, typed in both, dialog survived parent click"
 
 
 def f11():
