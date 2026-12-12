@@ -114,6 +114,7 @@ impl Server {
                 return;
             }
         }
+        self.dirty |= config.border != self.config.border;
         self.config = config;
     }
 
@@ -198,7 +199,7 @@ pub fn run(config: Config) -> Result<()> {
             maintenance = Instant::now() + interval;
         }
         if server.redraw {
-            renderer.draw(&server.space)?;
+            renderer.draw(&server.space, server.config.border)?;
             server.dirty = false;
             server.redraw = false;
         } else if server.dirty {

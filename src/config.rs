@@ -27,10 +27,17 @@ pub enum Activation {
     Pointer,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Border {
+    pub color: [u8; 3],
+    pub width: i32,
+}
+
 pub struct Config {
     pub engine: String,
     pub layouts: String,
     pub activation: Activation,
+    pub border: Border,
     pub autostart: Vec<Vec<String>>,
     bindings: HashMap<Chord, Binding>,
     lua: Lua,
@@ -74,6 +81,7 @@ impl Config {
             engine,
             layouts: draft.layouts.unwrap_or_else(|| "us".into()),
             activation: draft.activation.unwrap_or_default(),
+            border: draft.border.unwrap_or_default(),
             autostart: draft.autostart.unwrap_or_default(),
             bindings: draft.bindings,
             lua,

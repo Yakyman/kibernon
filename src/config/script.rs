@@ -10,7 +10,7 @@ use mlua::{
 };
 
 use super::{
-    Action, Activation, Control,
+    Action, Activation, Border, Control,
     binding::{Binding, Chord},
     values,
 };
@@ -21,6 +21,7 @@ pub(super) struct Draft {
     pub engine: Option<String>,
     pub layouts: Option<String>,
     pub activation: Option<Activation>,
+    pub border: Option<Border>,
     pub autostart: Option<Vec<Vec<String>>>,
     pub bindings: HashMap<Chord, Binding>,
 }
@@ -45,6 +46,14 @@ impl Draft {
                     _ => return Err(Error::runtime("activation must be 'click' or 'pointer'")),
                 });
             }
+            ("border", [color, width]) if self.border.is_none() => {
+                self.border = Some(Border {
+                    color: values::color(color)?,
+                    width: values::integer(width, "border width", 256)? as i32,
+                });
+            }
+            ("border", [_, _]) => return Err(Error::runtime("duplicate 'border' declaration")),
+            ("border", _) => return Err(Error::runtime("'border' expects a color and width")),
             ("autostart", [value]) if self.autostart.is_none() => {
                 self.autostart = Some(
                     values::list(value, "autostart", 128)?
@@ -76,7 +85,14 @@ struct Pending {
 
 fn api(lua: &Lua) -> Result<Table> {
     let api = lua.create_table()?;
-    for name in ["engine", "layouts", "activation", "autostart", "bind"] {
+    for name in [
+        "engine",
+        "layouts",
+        "activation",
+        "border",
+        "autostart",
+        "bind",
+    ] {
         api.set(
             name,
             lua.create_function(move |lua, mut args: MultiValue| {

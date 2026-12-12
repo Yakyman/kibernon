@@ -19,6 +19,7 @@ fn explicit_engine_has_no_implicit_bindings() {
     assert_eq!(config.engine, "floating");
     assert_eq!(config.layouts, "us");
     assert_eq!(config.activation, Activation::Click);
+    assert_eq!(config.border.width, 0);
     assert!(config.bindings.is_empty());
     assert!(config.autostart.is_empty());
 }
@@ -52,6 +53,13 @@ fn shipped_configs_share_controls_and_use_session_specific_launches() {
     let config = Config::compile(PATH.into(), None).unwrap();
     assert_eq!(config.layouts, "us,ru");
     assert_eq!(config.activation, Activation::Pointer);
+    assert_eq!(
+        config.border,
+        Border {
+            color: [0x42, 0xdc, 0xff],
+            width: 3
+        }
+    );
     assert!(config.autostart.is_empty());
     assert_eq!(
         config.actions(&mods, key("equal")),
@@ -118,6 +126,13 @@ fn errors_identify_the_file_and_call_site() {
         "k.activation('hover')",
         "k.activation(true)",
         "k.activation('pointer') k.activation('click')",
+        "k.border('#123456')",
+        "k.border('123456', 1)",
+        "k.border('#ffGG00', 3)",
+        "k.border('#123456', -1)",
+        "k.border('#abcdef', 1.5)",
+        "k.border('#123456', 257)",
+        "k.border('#123456', 0) k.border('#123456', 1)",
         "k.autostart({{'a', false}})",
         "k.autostart({{'', 'a'}})",
         "k.autostart({bogus = {'a'}})",

@@ -3,6 +3,7 @@ local k = kibernon
 
 k.engine("floating")
 k.activation("pointer")
+k.border("#42dcff", 3)
 k.layouts({ "us", "ru" })
 k.bind("Menu", "layout")
 k.bind("XF86MenuKB", "layout")

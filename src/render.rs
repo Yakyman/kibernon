@@ -1,13 +1,16 @@
+mod border;
+
 use std::time::Instant;
 
-use kibernon::{camera::Screen, space::Space};
+use kibernon::{camera::Screen, config::Border, space::Space};
 use smithay::{
     backend::{
         renderer::{
             damage::OutputDamageTracker,
             element::{
                 AsRenderElements, memory::MemoryRenderBufferRenderElement, render_elements,
-                surface::WaylandSurfaceRenderElement, utils::RescaleRenderElement,
+                solid::SolidColorRenderElement, surface::WaylandSurfaceRenderElement,
+                utils::RescaleRenderElement,
             },
             gles::GlesRenderer,
         },
@@ -24,6 +27,7 @@ use crate::{Result as AppResult, sky::Sky};
 render_elements! {
     Scene<=GlesRenderer>;
     Surface=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Border=SolidColorRenderElement,
     Sky=MemoryRenderBufferRenderElement<GlesRenderer>,
 }
 
@@ -32,6 +36,7 @@ pub struct Renderer {
     pub output: Output,
     damage: OutputDamageTracker,
     sky: Sky,
+    outline: border::Outline,
     start: Instant,
 }
 
@@ -59,6 +64,7 @@ impl Renderer {
                 output,
                 damage,
                 sky: Sky::default(),
+                outline: border::Outline::default(),
                 start: Instant::now(),
             },
             events,
@@ -79,7 +85,7 @@ impl Renderer {
         output.set_preferred(mode);
     }
 
-    pub fn draw(&mut self, space: &Space) -> AppResult<()> {
+    pub fn draw(&mut self, space: &Space, border: Border) -> AppResult<()> {
         let camera = space.camera;
         if camera.size.is_empty() {
             return Ok(());
@@ -111,6 +117,16 @@ impl Renderer {
                     camera.zoom,
                 ))
             }));
+            // Elements are front to back. Keep the mark behind this window
+            // and its popups, in the same stacking position as their owner.
+            if space.focus == Some(view.id) && border.width > 0 {
+                let mut bounds = view
+                    .window
+                    .geometry()
+                    .to_physical_precise_round(camera.zoom);
+                bounds.loc += root;
+                elements.extend(self.outline.elements(bounds, border).map(Scene::Border));
+            }
         }
         let origin = (camera.origin.x, camera.origin.y);
         elements.push(Scene::Sky(self.sky.element(

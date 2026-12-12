@@ -1,6 +1,27 @@
 use mlua::{Error, Result, Value};
 use smithay::input::keyboard::xkb;
 
+pub fn integer(value: &Value, field: &str, max: u32) -> Result<u32> {
+    let n = number(value, field)?;
+    if n.fract() != 0.0 || !(0.0..=f64::from(max)).contains(&n) {
+        return Err(Error::runtime(format!(
+            "{field} must be a whole number between 0 and {max}"
+        )));
+    }
+    Ok(n as u32)
+}
+
+pub fn color(value: &Value) -> Result<[u8; 3]> {
+    let color = text(value, "border color")?;
+    let rgb = color
+        .strip_prefix('#')
+        .filter(|digits| digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+        .ok_or_else(|| Error::runtime("border color must be #RRGGBB"))?;
+    let [_, r, g, b] = rgb.to_be_bytes();
+    Ok([r, g, b])
+}
+
 pub fn number(value: &Value, field: &str) -> Result<f64> {
     let n = match value {
         Value::Integer(n) => *n as f64,
