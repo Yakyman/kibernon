@@ -127,9 +127,18 @@ def capture(h, name, filename, host=False, sky=None):
     return np.asarray(image)
 
 
+def request_buttons(h):
+    # Request all three window buttons in this temporary home only.
+    h.env["GSETTINGS_BACKEND"] = "keyfile"
+    subprocess.run(["gsettings", "set", "org.gnome.desktop.wm.preferences",
+                    "button-layout", "appmenu:minimize,maximize,close"],
+                   env=h.env, check=True, timeout=5)
+
+
 def decoration_frame(name, binary, suffix="", native=False):
     with session("F5") as h:
         session_bus(h)
+        request_buttons(h)
         if name == "kitty":
             args = ["kitty", "--title", "kitty", "-o", "background=#17354e",
                     "sh", "-c", 'echo "A terminal in Kibernon"; cat']
@@ -150,10 +159,12 @@ def decoration_frame(name, binary, suffix="", native=False):
         return pixels, read(h.log)[offset:]
 
 
-def button_area(frame, width=32):
-    # Compare with the surrounding tab strip as Firefox changes theme at startup.
-    corner = frame[164:196, 994-width:994, 0]
-    return int((corner < int(np.percentile(corner, 95)) - 8).sum())
+def button_areas(frame):
+    # Each third of the right end of the tab strip fits one window button.
+    # Compare with the strip around each icon as the startup theme changes.
+    strip = frame[164:196, 888:994, 0]
+    return tuple(int((part < int(np.percentile(part, 95)) - 8).sum())
+                 for part in np.array_split(strip, 3, axis=1))
 
 
 def f5():
@@ -182,16 +193,16 @@ def f5():
                 plain, opted = decoration_frame(name, BIN, "-native", native=True)
                 require(".request_mode(1)" in trace and ".request_mode(2)" in opted,
                         "Firefox did not change its decoration preference")
-                # The circular window button at the right of the tab strip disappears.
-                areas = tuple(map(button_area, (old, new, plain)))
-                require(min(areas[:2]) > 300 and areas[2] < 200,
+                areas = tuple(map(button_areas, (old, new, plain)))
+                evidence.append(f"Firefox button areas in v0.1.0, stock and without buttons: {areas}")
+                require(min(areas[0] + areas[1]) > 300 and sum(areas[2]) < 200,
                         f"unexpected Firefox button areas before and after preference: {areas}")
                 trace += "\nFirefox with browser.tabs.inTitlebar=0\n" + opted
             evidence.append(name)
             evidence.extend(line for line in trace.splitlines()
                             if "_decoration" in line or "browser.tabs.inTitlebar" in line)
     (OUT / "F5-protocols.txt").write_text("\n".join(evidence) + "\n")
-    return "v0.1.0 comparison, kitty XDG, Emacs KDE, Firefox KDE with and without its window button"
+    return "v0.1.0 comparison, kitty XDG, Emacs KDE, Firefox KDE with and without all three window buttons"
 
 
 def check_emacs_geometry():
@@ -268,11 +279,7 @@ def f13():
             # Both instances inherit the same home, runtime directory and bus.
             h.env["WAYLAND_DEBUG"] = "client"
             if name == "firefox":
-                # Request all three window buttons in this temporary home only.
-                h.env["GSETTINGS_BACKEND"] = "keyfile"
-                subprocess.run(["gsettings", "set", "org.gnome.desktop.wm.preferences",
-                                "button-layout", "appmenu:minimize,maximize,close"],
-                               env=h.env, check=True, timeout=5)
+                request_buttons(h)
             host = h.spawn("firefox", "about:blank") if name == "firefox" else host_emacs(h)
             mapped(h, name, 0, host=True)
             capture(h, name, label + "-host", host=True)
@@ -301,7 +308,7 @@ def f13():
                 require(daemon_displays(h) == displays, "nested launch reused the host Emacs daemon")
             else:
                 # With no buttons the tab search icon still occupies about 116 pixels.
-                area = max(button_area(np.asarray(first), width=106), button_area(frame, width=106))
+                area = max(sum(button_areas(np.asarray(first))), sum(button_areas(frame)))
                 require(area < 200, f"nested Firefox still has window buttons ({area} dark pixels)")
                 browser_keys.check_keys(h, label, area)
     return ("Alt+B opened fresh and earlier Firefox profiles without buttons or an Alt menu, "
