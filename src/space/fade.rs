@@ -4,12 +4,23 @@ use smithay::utils::{Logical, Rectangle, Serial, Size};
 
 type Dimensions = Size<i32, Logical>;
 
-pub(super) fn smooth(elapsed: Duration, duration: Duration) -> f64 {
+fn fraction(elapsed: Duration, duration: Duration) -> f64 {
     if elapsed >= duration {
         return 1.0;
     }
-    let t = elapsed.as_secs_f64() / duration.as_secs_f64();
+    elapsed.as_secs_f64() / duration.as_secs_f64()
+}
+
+pub(super) fn smooth(elapsed: Duration, duration: Duration) -> f64 {
+    let t = fraction(elapsed, duration);
     t * t * (3.0 - 2.0 * t)
+}
+
+// A late layout can change every pixel while the outline is at rest.
+// Bring both velocity and acceleration to zero at the ends of the blend.
+fn blend(elapsed: Duration, duration: Duration) -> f64 {
+    let t = fraction(elapsed, duration);
+    (t * t * t * (10.0 + t * (6.0 * t - 15.0))).min(1.0)
 }
 
 // Ease the reconstruction filter in and out while the window is still
@@ -104,7 +115,7 @@ impl Fade {
         }
         let remaining = duration.saturating_sub(reveal.saturating_duration_since(start));
         let span = remaining.max(duration / 2);
-        self.progress = smooth(now.saturating_duration_since(reveal), span);
+        self.progress = blend(now.saturating_duration_since(reveal), span);
         self.progress < 1.0
     }
 }
@@ -112,6 +123,17 @@ impl Fade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ease_the_first_and_last_changes_of_a_late_picture() {
+        let step = Duration::from_millis(16);
+        let span = step * 10;
+        assert_eq!(blend(Duration::ZERO, span), 0.0);
+        assert!(blend(step, span) < 0.01);
+        assert!(blend(span - step, span) > 0.99);
+        assert_eq!(blend(span, span), 1.0);
+        assert_eq!(blend(Duration::ZERO, Duration::ZERO), 1.0);
+    }
 
     #[test]
     fn coalesce_early_layouts_and_leave_time_to_blend_even_after_travel() {
