@@ -41,15 +41,24 @@ def reach(h, expected, color=BOARD):
 
 
 def expanded(h):
+    previous = None
+
     def sample():
+        nonlocal previous
         image = h.screen()
         # A zoomed-in client can already cover the output before expansion.
+        # The widgets can reach their native bounds before the last blend.
+        # Require the whole picture to agree across separate polls.
+        if image == previous:
+            return image
         if (locate(image, TARGET) == Box(80, 76, 72, 48) and
                 locate(image, EDGE) == Box(1176, 712, 56, 40)):
-            return image
+            previous = image
+        else:
+            previous = None
 
     h.expect("board.size", "1280 800")
-    frame = wait(sample, "expanded widgets did not reach their native positions")
+    frame = wait(sample, "expanded widgets did not settle at their native positions")
     FULL.check(locate(frame))
     require(not h.marker("board.fullscreen"), "GTK entered fullscreen mode")
     return frame
@@ -329,6 +338,13 @@ def f7():
 
 
 def f8():
+    # Use an independent, instant expansion as the reference at every zoom.
+    with session("F8", MOVEMENT + "k.expand_duration(0)\n") as h:
+        board(h)
+        h.mod("f")
+        native_frame = expanded(h)
+        native_frame.save(FRAMES / "F8-native.png")
+
     for z in (0.5, 1, 2):
         name = f"F8-{z}x"
         with session("F8", MOVEMENT) as h:
@@ -339,7 +355,9 @@ def f8():
             native.check(visible(h))
             before = reposition(h, native, z, name)
             h.mod("f")
-            full = expanded(h)
+            expanded(h)
+            wait(lambda: h.screen() == native_frame, f"{name} did not reach the native picture")
+            require(h.shot(name + "-reference") == native_frame, f"{name} unstable expansion")
             h.mod("Right")
             h.wheel(4, (510, 321))
             for button, mods in ((3, "Super_L"), (1, "Super_L"), (1, "Super_L+Shift_L")):
@@ -347,13 +365,14 @@ def f8():
                 h.x("keydown", mods, "mousedown", button)
                 h.move(689, 435)
                 h.x("mouseup", button, "keyup", mods)
-            require(h.shot(name + "-expanded").tobytes() == full.tobytes(),
-                    "camera or window controls changed the expanded view")
+            require(h.shot(name + "-expanded") == native_frame,
+                    f"{name} camera or window controls changed the expanded view")
             h.mod("Shift_L+f")
             h.expect("board.size", f"{native.w} {native.h}")
             reach(h, locate(before))
+            wait(lambda: h.screen() == before, f"{name} did not restore the original view")
             after = h.shot(name + "-restored")
-            require(before.tobytes() == after.tobytes(), f"view differed after return at {z}x")
+            require(before == after, f"{name} view changed again after return")
     return ("identical whole frames and native sizes at 0.5x, 1x and 2x after camera and grab controls, "
             + kitty_return())
 
