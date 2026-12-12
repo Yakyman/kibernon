@@ -44,6 +44,26 @@ class Box(NamedTuple):
                 f"expected {self}, observed {actual}")
 
 
+def register(image, box):
+    """Sample the interior on a fixed 320 by 200 grid, preserving fine detail."""
+    def samples(size, count):
+        centers = (np.arange(count) + 0.5) * (size / count)
+        coord = (centers - 0.5).clip(0, size - 1)
+        base = coord.astype(int)
+        return base, (base + 1).clip(max=size - 1), (coord - base).astype(np.float32)
+
+    x, u, dx = samples(box.w, 320)
+    y, v, dy = samples(box.h, 200)
+    rgb = np.asarray(image.crop(box.crop()))
+
+    def row(indices):
+        left = rgb[indices[:, None], x].astype(np.float32)
+        return left + dx[:, None] * (rgb[indices[:, None], u] - left)
+
+    top = row(y)
+    return top + dy[:, None, None] * (row(v) - top)
+
+
 def locate(image, color=BOARD):
     p = np.asarray(image)
     mask = (p[:, :, 0] == color[0]) & (p[:, :, 1] == color[1]) & (p[:, :, 2] == color[2])
