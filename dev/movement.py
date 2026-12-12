@@ -197,8 +197,15 @@ def moving_input(h):
     target = visible(h, TARGET)
     h.click(5, target.point(target.w // 2, target.h * 2.7))
     wait(lambda: float(h.marker("board.offset") or 0) > 0, "wheel missed moving scroll area")
+    target = visible(h, TARGET)
+    h.click(3, target.point(target.w // 2, target.h // 2))
+    visible(h, MENU)
     moving = h.screen()
-    require(locate(moving) != FULL, "input was delayed until after movement")
+    require(locate(moving) not in (None, FULL), "input was delayed until after movement")
+    target = locate(moving, TARGET)
+    menu = locate(moving, MENU)
+    require(menu and target and abs(menu.x - target.x) <= 3 and abs(menu.y - target.y - target.h) <= 3,
+            f"popup {menu} detached from moving button {target}")
     moving.save(FRAMES / "F7-input.png")
     # Miss the remainder of the movement deliberately. A frame-counted
     # animation would need to replay the missing frames after this pause.
@@ -208,8 +215,9 @@ def moving_input(h):
     finally:
         h.proc.send_signal(signal.SIGCONT)
     resumed = time.monotonic()
-    expanded(h)
+    final = expanded(h)
     require(time.monotonic() - resumed < 0.35, "movement did not catch up after a pause")
+    Box(80, 124, 152, 52).check(locate(final, MENU), 2)
 
 
 def f7():
@@ -232,7 +240,7 @@ def f7():
         require(restored.tobytes() == before.tobytes(), "first instant return was not final")
         moving_input(h)
     return (f"{outward}/{inward} ordered intermediate frames in {up}/{down} ms, "
-            "instant frames match, live input during movement, caught up after a pause")
+            "instant frames match, live input and popup during movement, caught up after a pause")
 
 
 def f8():
