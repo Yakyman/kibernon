@@ -4,9 +4,9 @@ import time
 
 import numpy as np
 
-from apps import session_bus
+from apps import navigate, session_bus
 from continuity import rms
-from host import FRAMES, OUT, require, session, wait
+from host import FRAMES, OUT, ROOT, require, session, wait
 from vision import ALT, Box, peak_ratio, register
 
 
@@ -19,15 +19,7 @@ k.border("#ff00ff", 4)
 k.bind("Ctrl+Super+X", "expand")
 k.bind("Ctrl+Super+Z", function() k.restore() end)
 """
-# Keep the local page in the foreground on the first launch.
-PREFS = """
-user_pref("browser.startup.homepage_override.mstone", "ignore");
-user_pref("startup.homepage_welcome_url", "");
-user_pref("startup.homepage_welcome_url.additional", "");
-user_pref("browser.aboutwelcome.enabled", false);
-user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
-user_pref("browser.shell.checkDefaultBrowser", false);
-"""
+NESTED = (ROOT / "config/nested.lua").read_text()
 # A resize changes both the line breaks and the background. The two light
 # colors make it possible to measure the blend independently of the glyphs.
 PAGE = """<!DOCTYPE html><title>Words in a window</title>
@@ -40,9 +32,10 @@ p { margin: 12px 20px }
               for n in range(1, 16))
 
 
-def launch(h, native=False, backdrop=False):
+def launch(h, nested=False, backdrop=False):
     session_bus(h)
-    h.start(CONFIG)
+    h.env["WAYLAND_DEBUG"] = "client"
+    h.start(NESTED if nested else CONFIG)
     small = SMALL
     if backdrop:
         from activation import launch as open_probe
@@ -50,15 +43,16 @@ def launch(h, native=False, backdrop=False):
         h.move(640, 400)
     else:
         h.move(1279, 799)
-    profile = h.dir / "profile"
-    profile.mkdir()
-    option = 'user_pref("browser.tabs.inTitlebar", 0);\n' if native else ""
-    (profile / "user.js").write_text(PREFS + option)
     page = h.dir / "words.html"
     page.write_text(PAGE)
-    display, = (p.name for p in h.dir.glob("wayland-*") if p.is_socket())
-    h.spawn("firefox", "--profile", profile, "--no-remote", page.as_uri(),
-            env=h.env | {"WAYLAND_DISPLAY": display})
+    if nested:
+        h.key("Alt_L+b")
+    else:
+        profile = h.dir / "profile"
+        profile.mkdir()
+        display, = (p.name for p in h.dir.glob("wayland-*") if p.is_socket())
+        h.spawn("firefox", "--profile", profile, env=h.env | {"WAYLAND_DISPLAY": display})
+    navigate(h, page, box=small)
     wait(lambda: h.screen().getpixel(small.point(10, 390)) == (255, 242, 219),
          "Firefox did not open the local page", 15)
     time.sleep(1.5)
@@ -70,7 +64,9 @@ def outline(image):
     # in this case so the picture measurement remains independent of color.
     def span(line):
         red, green, blue = np.asarray(line).reshape(-1, 3).T
-        marks = np.flatnonzero((green == 0) & (red == blue) & (red > 64))
+        magenta = (green == 0) & (red == blue) & (red > 64)
+        cyan = (red == 66) & (green == 220) & (blue == 255)
+        marks = np.flatnonzero(magenta | cyan)
         low = marks[marks < red.size // 2]
         high = marks[marks >= red.size // 2]
         return (int(low[-1]) + 1 if low.size else 0, int(high[0]) if high.size else red.size)
@@ -80,11 +76,15 @@ def outline(image):
     return Box(x, y, right - x, bottom - y)
 
 
-def movement(h, ms, expanding, small=SMALL):
+def movement(h, ms, expanding, small=SMALL, nested=False):
+    if nested:
+        key = "Alt_L+f" if expanding else "Alt_L+Shift_L+f"
+    else:
+        key = "Control_L+Super_L+" + ("x" if expanding else "z")
     frames = [(0, h.screen())]
     times = [0]
     start = time.monotonic()
-    h.x("key", "--delay", 0, "Control_L+Super_L+" + ("x" if expanding else "z"))
+    h.x("key", "--delay", 0, key)
     while times[-1] < ms / 1000 + 0.6:
         image = h.screen()
         times.append(time.monotonic() - start)
@@ -207,15 +207,18 @@ def measure(name, frames, ms, expanding, trace, report):
 def browser_motion():
     with (OUT / "F7-firefox.csv").open("w") as trace, (OUT / "F7-firefox.txt").open("w") as report:
         trace.write("case,seconds,x,y,width,height,dark_fraction,red_minus_blue,rgb_rms\n")
-        for native, mode in ((False, "stock"), (True, "native")):
+        for nested, mode in ((False, "stock"), (True, "nested")):
             with session("F7") as h:
-                launch(h, native)
+                launch(h, nested)
                 page = page_pixels(h.screen())
-                for ms in (320, 2000, 0):
+                for ms in (320, 4000, 0):
                     if ms != 320:
-                        h.reload(CONFIG + f"k.expand_duration({ms})\n")
+                        config = (NESTED.replace("k.expand_duration(320)", f"k.expand_duration({ms})")
+                                  if nested else CONFIG + f"k.expand_duration({ms})\n")
+                        h.reload(config)
                     for expanding, action in ((True, "expand"), (False, "return")):
                         name = f"firefox-{mode}-{ms}-{action}"
-                        measure(name, movement(h, ms, expanding), ms, expanding, trace, report)
+                        frames = movement(h, ms, expanding, nested=nested)
+                        measure(name, frames, ms, expanding, trace, report)
                     require(page == page_pixels(h.screen()), f"{name} page pixels changed after return")
-    return "Firefox with both decoration preferences at 0, 320 and 2000 ms"
+    return "stock and Alt-launched Firefox at 0, 320 and 4000 ms"
