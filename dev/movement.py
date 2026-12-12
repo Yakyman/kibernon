@@ -255,6 +255,36 @@ def moving_input(h, original, outward):
     Box(80, 124, 152, 52).check(locate(final, MENU), 2)
 
 
+def reverse_movement():
+    # An early return captures a mixture into a texture instead of drawing
+    # it directly to the display. Exercise that path on its very first use.
+    with session("F7", MOVEMENT + "k.expand_duration(2400)\n") as h:
+        h.mod("b")
+        visible(h)
+        before = h.screen()
+        h.x("key", "--delay", 0, "Super_L+f")
+        wait(lambda: 920 <= outline(h.screen()).w <= 1100, "missed expansion")
+        previous = h.screen()
+        previous.save(FRAMES / "F7-reverse-start.png")
+        turning = outline(previous)
+        start = time.monotonic()
+        h.x("key", "--delay", 0, "Super_L+Shift_L+f")
+        changes = [0]
+        while changes[-1] < 0.8:
+            image = h.screen()
+            elapsed = time.monotonic() - start
+            require(elapsed < 1.5, "return stalled")
+            if image != previous:
+                changes.append(elapsed)
+                previous = image
+        image.save(FRAMES / "F7-reverse-moving.png")
+        gap = max(np.diff(changes))
+        require(gap < 0.25, f"first reversal froze for {gap * 1000:.1f} ms")
+        require(outline(before).w < outline(image).w < turning.w, "failed to reverse in motion")
+        wait(lambda: h.screen() == before, "interrupted expansion failed to return exactly")
+        return f"first reversal max gap {gap * 1000:.1f} ms"
+
+
 def f7():
     config = (ROOT / "config/default.lua").read_text()
     config += f'\nk.bind("F2", "spawn", {argv("python", PROBE, "board")})\n'
@@ -290,7 +320,7 @@ def f7():
         h.expect("fixed.size", "720 480")
         restored, _, _ = travel(h, window, False, "F7-fixed-restore", instant=True)
         require(restored == before, "fixed-size window did not return exactly")
-    apps = ", ".join((kitty_motion(), browser_motion(), sampling()))
+    apps = ", ".join((reverse_movement(), kitty_motion(), browser_motion(), sampling()))
     continuity(MOVEMENT)
     return (f"{outward}/{inward} ordered intermediate frames in {up}/{down} ms, "
             "instant frames match, input and popup both ways, caught up after a pause, "
