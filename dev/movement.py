@@ -10,6 +10,7 @@ from PIL import Image
 from activation import at_pixel, check_border
 from apps import check_emacs_geometry
 from check import CONFIG, LOAD_CONFIG, PROBE, argv, board, click_target, frame_intervals, grab, open_load
+from continuity import SECONDS, continuity, outline
 from host import FRAMES, ROOT, read, require, session, wait
 from vision import ALT, BOARD, EDGE, FOOT, MENU, TARGET, Box, locate, visible
 
@@ -184,27 +185,42 @@ def travel(h, original, outward, name, instant=False):
     return image, len(samples), elapsed
 
 
+def moving_target(image, native):
+    # Both layouts can be visible. Project the live client button and check
+    # its green top strip, where the other layout has only background.
+    window = outline(image)
+    sx, sy = window.w / native.w, window.h / native.h
+    button = Box(window.x + round(80 * sx), window.y + round(76 * sy),
+                 round(72 * sx), round(48 * sy))
+    strip = np.asarray(image.crop(button.crop()), dtype=np.int16)[2:button.h // 5]
+    require((strip[:, :, 1] - strip[:, :, 0] > 48).mean() > 0.8,
+            f"live button missing at {button}")
+    return button
+
+
 def moving_input(h, original, outward):
     (h.dir / "board.click").unlink(missing_ok=True)
     offset = float(h.marker("board.offset") or 0)
     start = time.monotonic()
     h.mod("f" if outward else "Shift_L+f")
-    wait(lambda: 880 < locate(h.screen()).w < 1100, "missed moving window")
-    target = visible(h, TARGET)
+    native = FULL if outward else original
+    h.expect("board.size", f"{native.w} {native.h}")
+    wait(lambda: 880 < outline(h.screen()).w < 1100, "missed moving window")
+    target = moving_target(h.screen(), native)
     h.click(1, target.point(target.w // 2, target.h // 2))
     x, y = map(float, h.expect("board.click").split())
     require(abs(x - 36) < 15 and abs(y - 24) < 12, f"moving click landed at {(x, y)}")
     h.key("t")
     h.expect("board.keys", "t" if outward else "tt")
-    target = visible(h, TARGET)
+    target = moving_target(h.screen(), native)
     h.click(5, target.point(target.w // 2, target.h * 2.7))
     wait(lambda: float(h.marker("board.offset") or 0) > offset, "wheel missed moving scroll area")
-    target = visible(h, TARGET)
+    target = moving_target(h.screen(), native)
     h.click(3, target.point(target.w // 2, target.h // 2))
     visible(h, MENU)
     moving = h.screen()
     require(locate(moving) not in (None, FULL, original), "input was delayed until after movement")
-    target = locate(moving, TARGET)
+    target = moving_target(moving, native)
     menu = locate(moving, MENU)
     require(menu and target and abs(menu.x - target.x) <= 3 and abs(menu.y - target.y - target.h) <= 3,
             f"popup {menu} detached from moving button {target}")
@@ -250,8 +266,11 @@ def f7():
         h.key("Escape")
         wait(lambda: not locate(h.screen(), MENU), "menu failed to close")
         moving_input(h, original, False)
+    continuity(MOVEMENT)
     return (f"{outward}/{inward} ordered intermediate frames in {up}/{down} ms, "
-            "instant frames match, input and popup both ways, caught up after a pause")
+            "instant frames match, input and popup both ways, caught up after a pause, "
+            f"smooth outline and content in 12 GTK and foot runs at {SECONDS} s "
+            "with early, halfway and post-motion redraws")
 
 
 def f8():
