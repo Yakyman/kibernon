@@ -85,12 +85,12 @@ class Host:
     def listening(self):
         return any(path.is_socket() for path in self.dir.glob("wayland-*"))
 
-    def start(self, config):
+    def start(self, config, binary=BIN):
         options = []
         if config is not None:
             self.config.write_text(config)
             options = ["--config", self.config]
-        self.proc = self.spawn(BIN, *options)
+        self.proc = self.spawn(binary, *options)
 
         def ready():
             require(self.proc.poll() is None, f"startup exited with {self.proc.returncode}")
@@ -99,6 +99,13 @@ class Host:
         wait(ready, "Kibernon did not open a Wayland socket")
         time.sleep(0.15)
         self.move(5, 5)
+
+    def reload(self, config):
+        offset = len(read(self.log))
+        edit = self.dir / "edit.lua"
+        edit.write_text(config)
+        edit.replace(self.config)
+        wait(lambda: "Reloaded" in read(self.log)[offset:], "no config reload")
 
     def x(self, *args):
         subprocess.run(["xdotool", *map(str, args)], check=True, timeout=5,
@@ -165,14 +172,14 @@ class Host:
 
 
 @contextmanager
-def session(test, config=...):
+def session(test, config=..., binary=BIN):
     prctl.set_child_subreaper(True)
     with tempfile.TemporaryDirectory(prefix="check-", dir=OUT) as directory:
         host = Host(Path(directory))
         try:
             host.start_host()
             if config is not ...:
-                host.start(config)
+                host.start(config, binary)
             yield host
         except Exception:
             with suppress(Exception):

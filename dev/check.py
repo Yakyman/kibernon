@@ -340,10 +340,7 @@ def e11():
         half.check(locate(h.shot("E11-old")))
         h.wheel(4, center)
         updated = CONFIG.replace("Super+WheelDown", "Super+J")
-        edit = h.dir / "edit.lua"
-        edit.write_text(updated)
-        edit.replace(h.config)
-        wait(lambda: "Reloaded" in read(h.log), "no config reload")
+        h.reload(updated)
         h.wheel(5, center)
         original.check(locate(h.shot("E11-disabled")))
         h.move(*center)
@@ -475,30 +472,37 @@ def frame_intervals(log):
     return np.concatenate(intervals)
 
 
-def e15():
-    config = CONFIG + f"""
+LOAD_CONFIG = CONFIG + f"""
 k.bind("Super+L", "spawn", {argv("python", PROBE, "load")})
 k.bind("Super+Right", "move", 760, 0)
 k.bind("Super+Left", "move", -3800, 520)
 k.bind("Super+End", "move", -1810, -960)
 """
-    with session("E15", config) as h:
-        h.mod("l")
-        for i in range(30):
-            if i:
-                # Each new window is near the current camera. Move to a new
-                # patch of space, continuing on the next row every six opens.
-                h.mod("Right" if i % 6 else "Left")
-                h.key("n")
-            h.expect("load.count", str(i + 1))
-            native = visible(h, (20 + 7 * i, 88, 176))
-        h.mod("End")
-        h.wheel(5, (640, 400))
-        h.wheel(5, (640, 400))
-        image = h.shot("E15")
-        bounds = [locate(image, (20 + 7 * i, 88, 176)) for i in range(30)]
-        require(all(box and abs(box.w - native.w / 4) <= 1 and abs(box.h - native.h / 4) <= 1
-                    for box in bounds), "not all thirty windows are fully visible at 0.25x")
+
+
+def open_load(h, name):
+    h.mod("l")
+    for i in range(30):
+        if i:
+            # Each new window is near the current camera. Move to a new
+            # patch of space, continuing on the next row every six opens.
+            h.mod("Right" if i % 6 else "Left")
+            h.key("n")
+        h.expect("load.count", str(i + 1))
+        native = visible(h, (20 + 7 * i, 88, 176))
+    h.mod("End")
+    h.wheel(5, (640, 400))
+    h.wheel(5, (640, 400))
+    image = h.shot(name)
+    bounds = [locate(image, (20 + 7 * i, 88, 176)) for i in range(30)]
+    require(all(box and abs(box.w - native.w / 4) <= 1 and abs(box.h - native.h / 4) <= 1
+                for box in bounds), "not all thirty windows are fully visible at 0.25x")
+    return image, bounds
+
+
+def e15():
+    with session("E15", LOAD_CONFIG) as h:
+        image, bounds = open_load(h, "E15")
         trace = h.dir / "callbacks.log"
         start = trace.stat().st_size
         h.key("space")
