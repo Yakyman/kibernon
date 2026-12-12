@@ -73,8 +73,8 @@ impl Crossfade {
                 UniformName::new("before", UniformType::_2f),
                 UniformName::new("after", UniformType::_2f),
                 UniformName::new("progress", UniformType::_1f),
-                UniformName::new("oldRadius", UniformType::_2f),
-                UniformName::new("newRadius", UniformType::_2f),
+                UniformName::new("oldFilter", UniformType::_4f),
+                UniformName::new("newFilter", UniformType::_4f),
                 UniformName::new("padding", UniformType::_2f),
                 UniformName::new("extent", UniformType::_2f),
             ],
@@ -205,13 +205,13 @@ impl Pictures {
     }
 }
 
-// Sample symmetrically about each pixel center. At 1:1, a linear
-// interpolation of alternating texels has RMS contrast 1/sqrt(3) across
+// Sample symmetrically about each pixel center. At 1:1, a smoothstep
+// interpolation of alternating texels has RMS contrast sqrt(17/35) across
 // all subpixel phases. Ease towards that contrast before the first stretch.
 // At half scale, keep opposite texels paired as their sampling phase drifts.
 fn radius(source: i32, output: i32, strength: f32) -> f32 {
     if source == output {
-        0.5 * (1.0 - 1.0 / 3.0_f32.sqrt()) * strength
+        0.5 * (1.0 - (17.0_f32 / 35.0).sqrt()) * strength
     } else if source == 2 * output {
         0.5 + 0.125 * strength
     } else {
@@ -221,6 +221,12 @@ fn radius(source: i32, output: i32, strength: f32) -> f32 {
         // ceases to line up with a single output pixel.
         0.5 * (strength * 2.0).min(1.0) * reduction.sqrt()
     }
+}
+
+// Near native size, interpolate with a cubic curve to keep more of the
+// text contrast as the centers of adjacent pixels drift out of alignment.
+fn curve(source: i32, output: i32) -> f32 {
+    (1.0 - 4.0 * (1.0 - output as f32 / source as f32).abs()).max(0.0)
 }
 
 fn uniforms(
@@ -236,14 +242,16 @@ fn uniforms(
         (
             radius(area.size.w, output.size.w, strength),
             radius(area.size.h, output.size.h, strength),
+            strength * curve(area.size.w, output.size.w),
+            strength * curve(area.size.h, output.size.h),
         )
     };
     [
         Uniform::new("before", dimensions(before)),
         Uniform::new("after", dimensions(after)),
         Uniform::new("progress", progress),
-        Uniform::new("oldRadius", filter(before, sampling[0])),
-        Uniform::new("newRadius", filter(after, sampling[1])),
+        Uniform::new("oldFilter", filter(before, sampling[0])),
+        Uniform::new("newFilter", filter(after, sampling[1])),
         Uniform::new("padding", (before.loc.x as f32, before.loc.y as f32)),
         Uniform::new(
             "extent",
@@ -301,7 +309,15 @@ fn warm_up(
 
 #[cfg(test)]
 mod tests {
-    use super::radius;
+    use super::{curve, radius};
+
+    #[test]
+    fn limit_cubic_interpolation_to_near_native_scale() {
+        assert_eq!(curve(720, 720), 1.0);
+        assert_eq!(curve(720, 360), 0.0);
+        assert_eq!(curve(720, 1440), 0.0);
+        assert!((curve(720, 719) - curve(720, 721)).abs() < 1e-6);
+    }
 
     #[test]
     fn preserve_still_samples_at_both_exact_reductions() {

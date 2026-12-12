@@ -10,8 +10,8 @@ uniform sampler2D tex;
 uniform vec2 before;
 uniform vec2 after;
 uniform float progress;
-uniform vec2 oldRadius;
-uniform vec2 newRadius;
+uniform vec4 oldFilter;
+uniform vec4 newFilter;
 uniform vec2 padding;
 uniform vec2 extent;
 varying vec2 v_coords;
@@ -22,7 +22,7 @@ vec4 sampleAt(vec2 origin, vec2 size, vec2 coord) {
     return texture2D(tex, (origin + clamp(coord, vec2(0.5), size - 0.5)) / atlas);
 }
 
-vec4 picture(vec2 origin, vec2 size, vec2 radius) {
+vec4 picture(vec2 origin, vec2 size, vec4 kernel) {
     vec2 uv = v_coords * (1.0 + 2.0 * extent) - extent;
     vec2 p = uv * size;
     // Only access the surrounding margin outside the window. Keep even
@@ -34,6 +34,9 @@ vec4 picture(vec2 origin, vec2 size, vec2 radius) {
         return sampleAt(origin, size + 2.0 * padding, p + padding);
     }
     origin += padding;
+    vec2 phase = fract(p - 0.5);
+    p += kernel.zw * (smoothstep(vec2(0.0), vec2(1.0), phase) - phase);
+    vec2 radius = kernel.xy;
     if (radius == vec2(0.0)) {
         return sampleAt(origin, size, p);
     }
@@ -45,11 +48,11 @@ vec4 picture(vec2 origin, vec2 size, vec2 radius) {
 }
 
 void main() {
-    vec4 old = picture(vec2(0.0), before, oldRadius);
+    vec4 old = picture(vec2(0.0), before, oldFilter);
     if (progress == 0.0) {
         gl_FragColor = old;
     } else {
-        vec4 current = picture(vec2(0.0, before.y + 2.0 * padding.y), after, newRadius);
+        vec4 current = picture(vec2(0.0, before.y + 2.0 * padding.y), after, newFilter);
         gl_FragColor = mix(old, current, progress);
     }
 }
