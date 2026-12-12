@@ -2,7 +2,7 @@
 
 Kibernon is a Wayland compositor in design, with floating windows on an infinite, zoomable plane.
 
-Status: early development. The first step is being built: the infinite space, floating
+Status: early development. Version 0.1.0 is the first step: the infinite space, floating
 windows and the Lua config. It is not ready for daily use yet.
 
 Build with stable Rust, a C compiler, pkg-config and the Wayland and XKB libraries.
