@@ -276,6 +276,17 @@ def f7():
         h.key("Escape")
         wait(lambda: not locate(h.screen(), MENU), "menu failed to close")
         moving_input(h, original, False)
+    # A fixed-size client can answer the resize with a new buffer of the
+    # same size. An instant switch must still show it across the output.
+    fixed = MOVEMENT.replace(argv("python", PROBE, "board"), argv("python", PROBE, "fixed"))
+    with session("F7", fixed + "k.expand_duration(0)\n") as h:
+        h.mod("b")
+        window = visible(h)
+        before = h.shot("F7-fixed")
+        travel(h, window, True, "F7-fixed-expand", instant=True)
+        h.expect("fixed.size", "720 480")
+        restored, _, _ = travel(h, window, False, "F7-fixed-restore", instant=True)
+        require(restored == before, "fixed-size window did not return exactly")
     continuity(MOVEMENT)
     return (f"{outward}/{inward} ordered intermediate frames in {up}/{down} ms, "
             "instant frames match, input and popup both ways, caught up after a pause, "

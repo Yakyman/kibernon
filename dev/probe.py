@@ -155,7 +155,11 @@ def dialog(parent):
 def board():
     window = Gtk.Window()
     window.set_decorated(False)
-    window.set_default_size(400, 300)
+    if mode == "fixed":
+        window.set_default_size(720, 480)
+        window.set_resizable(False)
+    else:
+        window.set_default_size(400, 300)
     window.connect("destroy", lambda _: (record("closed", "yes"), Gtk.main_quit()))
 
     def state(_, event):
@@ -177,7 +181,7 @@ def board():
         echo = os.environ.get("KIBERNON_TEST_KEYS")
 
         def draw(_, cr):
-            paint(cr, (39, 65, 91) if mode == "board" else (206, 70, 55))
+            paint(cr, (39, 65, 91) if mode in ("board", "fixed") else (206, 70, 55))
             if echo:
                 cr.set_source_rgb(1, 1, 1)
                 cr.set_font_size(28)

@@ -6,6 +6,7 @@ use std::{
 use smithay::{
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State,
     utils::{Logical, Physical, Rectangle, Size},
+    wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
 };
 
 use super::{Fade, Space, View, WindowId, fade::smooth};
@@ -52,6 +53,14 @@ pub(super) struct Expansion {
 }
 
 impl View {
+    fn fixed_at(&self, size: Size<i32, Logical>) -> bool {
+        with_states(self.root(), |states| {
+            let mut guard = states.cached_state.get::<SurfaceCachedState>();
+            let limits = guard.current();
+            limits.min_size == size && limits.max_size == size
+        })
+    }
+
     fn set_size(&self, size: Size<i32, Logical>, destination: Destination) {
         self.toplevel().with_pending_state(|state| {
             state.size = Some(size);
@@ -185,10 +194,14 @@ impl Space {
             return false;
         };
         if let Some(view) = self.stack.iter().find(|view| view.id == id) {
+            let size = view.window.geometry().size;
+            let fixed = expansion.fade.waiting()
+                && size == expansion.fade.before.size
+                && view.fixed_at(size);
             expansion.fade.commit(
                 view.committed_serial(),
-                view.window.geometry().size,
-                repainted,
+                repainted.then_some(size),
+                fixed,
                 Instant::now(),
             );
         }

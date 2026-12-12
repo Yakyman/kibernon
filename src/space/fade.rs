@@ -42,16 +42,18 @@ impl Fade {
     pub(super) fn commit(
         &mut self,
         serial: Option<Serial>,
-        size: Dimensions,
-        repainted: bool,
+        picture: Option<Dimensions>,
+        fixed: bool,
         now: Instant,
     ) {
         self.revision += 1;
         // A client can acknowledge the configure and even set the new XDG
-        // geometry before attaching its picture. A rounded size is valid too.
+        // geometry before attaching its picture. A fixed-size client can
+        // only repaint at its original size, which must then fill the output.
         if self.waiting()
             && serial.is_some_and(|current| current >= self.serial)
-            && (self.before.size == self.after || (repainted && size != self.before.size))
+            && (self.before.size == self.after
+                || picture.is_some_and(|size| size != self.before.size || fixed))
         {
             self.arrival = Some(now);
         }
@@ -84,17 +86,17 @@ mod tests {
         for delay in [0, 60, 160, 319, 600] {
             let arrival = start + Duration::from_millis(delay);
             let mut fade = Fade::new(7.into(), Rectangle::from_size(before), after);
-            fade.commit(Some(6.into()), after, true, start);
-            fade.commit(Some(7.into()), before, true, start);
-            fade.commit(Some(7.into()), after, false, start);
+            fade.commit(Some(6.into()), Some(after), false, start);
+            fade.commit(Some(7.into()), Some(before), false, start);
+            fade.commit(Some(7.into()), None, false, start);
             assert!(!fade.advance(start, duration, arrival));
             assert!(fade.waiting());
-            fade.commit(Some(8.into()), after, true, arrival);
+            fade.commit(Some(8.into()), Some(after), false, arrival);
             assert!(fade.advance(start, duration, arrival));
             assert_eq!(fade.progress, 0.0);
             let end = (start + duration).max(arrival + duration / 2);
             let middle = arrival + (end - arrival) / 2;
-            fade.commit(Some(8.into()), after, true, middle);
+            fade.commit(Some(8.into()), Some(after), false, middle);
             assert!(fade.advance(start, duration, middle));
             assert_eq!(fade.progress, 0.5);
             assert!(!fade.advance(start, duration, end));
@@ -107,8 +109,19 @@ mod tests {
         let now = Instant::now();
         let size = (1280, 800).into();
         let mut fade = Fade::new(2.into(), Rectangle::from_size(size), size);
-        fade.commit(Some(2.into()), size, false, now);
+        fade.commit(Some(2.into()), None, false, now);
         assert!(!fade.advance(now, Duration::ZERO, now));
         assert_eq!(fade.progress, 1.0);
+    }
+
+    #[test]
+    fn fixed_size_still_waits_for_a_picture() {
+        let now = Instant::now();
+        let size = (720, 480).into();
+        let mut fade = Fade::new(2.into(), Rectangle::from_size(size), (1280, 800).into());
+        fade.commit(Some(2.into()), None, true, now);
+        assert!(fade.waiting());
+        fade.commit(Some(2.into()), Some(size), true, now);
+        assert!(!fade.waiting());
     }
 }
