@@ -1,0 +1,173 @@
+"""Track a Firefox page and its border across changes in window geometry."""
+
+import time
+
+import numpy as np
+
+from apps import session_bus
+from continuity import rms
+from host import FRAMES, OUT, require, session, wait
+from vision import Box, register
+
+
+SMALL = Box(280, 160, 720, 480)
+LARGE = Box(0, 0, 1280, 800)
+CONFIG = """
+local k = kibernon
+k.engine("floating")
+k.border("#ff00ff", 4)
+k.bind("Ctrl+Super+X", "expand")
+k.bind("Ctrl+Super+Z", function() k.restore() end)
+"""
+# Keep the local page in the foreground on the first launch.
+PREFS = """
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("startup.homepage_welcome_url", "");
+user_pref("startup.homepage_welcome_url.additional", "");
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);
+user_pref("browser.shell.checkDefaultBrowser", false);
+"""
+# A resize changes both the line breaks and the background. The two light
+# colors make it possible to measure the blend independently of the glyphs.
+PAGE = """<!DOCTYPE html><title>Words in a window</title>
+<style>
+body { background: #fff2db; color: #394149; font: 18px/1.5 sans-serif; overflow: hidden }
+@media (min-width: 1000px) { body { background: #d8eefb } }
+p { margin: 12px 20px }
+</style>
+""" + "".join(f"<p><b>{n}.</b> " + "The quick brown fox jumps over the lazy dog. " * (n % 4 + 2)
+              for n in range(1, 16))
+
+
+def launch(h, native=False, pointer=(1279, 799)):
+    session_bus(h)
+    h.start(CONFIG)
+    h.move(*pointer)
+    profile = h.dir / "profile"
+    profile.mkdir()
+    option = 'user_pref("browser.tabs.inTitlebar", 0);\n' if native else ""
+    (profile / "user.js").write_text(PREFS + option)
+    page = h.dir / "words.html"
+    page.write_text(PAGE)
+    display, = (p.name for p in h.dir.glob("wayland-*") if p.is_socket())
+    h.spawn("firefox", "--profile", profile, "--no-remote", page.as_uri(),
+            env=h.env | {"WAYLAND_DISPLAY": display})
+    wait(lambda: h.screen().getpixel((290, 550)) == (255, 242, 219),
+         "Firefox did not open the local page", 15)
+    time.sleep(1.5)
+
+
+def outline(image):
+    # A shadow can darken the magenta border. Still find the actual interior
+    # in this case so the picture measurement remains independent of color.
+    def span(line):
+        red, green, blue = np.asarray(line).reshape(-1, 3).T
+        marks = np.flatnonzero((green == 0) & (red == blue) & (red > 64))
+        low = marks[marks < red.size // 2]
+        high = marks[marks >= red.size // 2]
+        return (int(low[-1]) + 1 if low.size else 0, int(high[0]) if high.size else red.size)
+
+    x, right = span(image.crop((0, 400, 1280, 401)))
+    y, bottom = span(image.crop((640, 0, 641, 800)))
+    return Box(x, y, right - x, bottom - y)
+
+
+def movement(h, ms, expanding):
+    frames = [(0, h.screen())]
+    times = [0]
+    start = time.monotonic()
+    h.x("key", "--delay", 0, "Control_L+Super_L+" + ("x" if expanding else "z"))
+    while times[-1] < ms / 1000 + 0.6:
+        image = h.screen()
+        times.append(time.monotonic() - start)
+        if image != frames[-1][1]:
+            frames.append((times[-1], image))
+    require(len(times) > 40 * times[-1] and max(np.diff(times)) < 0.1, "sparse Firefox captures")
+    (SMALL if expanding else LARGE).check(outline(frames[0][1]))
+    (LARGE if expanding else SMALL).check(outline(frames[-1][1]))
+    return frames
+
+
+def browser_border():
+    from activation import check_border
+
+    with session("F4") as h:
+        launch(h, pointer=(640, 400))  # The host cursor must not cover an edge.
+        for expanding, action in ((True, "expand"), (False, "return")):
+            frames = movement(h, 320, expanding)
+            for i, label in ((0, "start"), (len(frames) // 2, "middle"), (-1, "end")):
+                frames[i][1].save(FRAMES / f"F4-firefox-{action}-{label}.png")
+            for _, image in frames:
+                check_border(image, outline(image), (255, 0, 255), 4)
+    return "exact Firefox border at rest and in motion"
+
+
+def measure(name, frames, ms, expanding, trace, report):
+    colors, steps, gaps = [], [], []
+    previous = None
+    for t, image in frames:
+        box = outline(image)
+        grid = register(image, box)
+        # The page and window controls are light. Allow dark pixels in
+        # icons and rounded corners, but not strips of visible sky.
+        gap = (grid.max(axis=2) < 35).mean()
+        gaps.append(gap)
+        page = grid[45:-4, 4:-4]
+        colors.append(float((page[:, :, 0] - page[:, :, 2]).mean()))
+        step = 0 if previous is None else rms(grid, previous)
+        if previous is not None:
+            steps.append(step)
+        previous = grid
+        trace.write(f"{name},{t:.5f},{box.x},{box.y},{box.w},{box.h},"
+                    f"{gap:.6f},{colors[-1]:.4f},{step:.4f}\n")
+
+    first = next((i + 1 for i, step in enumerate(steps) if step), 1)
+    for i, label in ((0, "start"), (first, "first"), (int(np.argmin(np.abs(colors))), "middle"),
+                     (int(np.argmax(steps)) + 1, "largest"), (-1, "end")):
+        frames[i][1].save(FRAMES / f"F7-{name}-{label}.png")
+    trace.flush()
+    start, end = colors[0], colors[-1]
+    require((start - end if expanding else end - start) > 55, f"{name} missing page color change")
+    progress = (np.array(colors) - start) / (end - start)
+    change = np.diff(progress)
+    # Ignore identical interiors when comparing the first and last changes
+    # to those in the middle half. Check isolated steps anywhere in the run.
+    steps = [step for step in steps if step > 0]
+    n = len(steps)
+    require(n >= 6, f"{name} only {n} changed interiors")
+    middle = max(steps[n // 4:3 * n // 4])
+    ratios = []
+    for i, step in enumerate(steps):
+        nearby = steps[max(i - 8, 0):i] + steps[i + 1:i + 9]
+        ratios.append(step / max(np.percentile(nearby, 90), 0.5))
+    report.write(f"{name} {len(frames)} frames, peak dark area {max(gaps):.3%}, "
+                 f"first/middle max/last/peak RGB RMS {steps[0]:.3f}/{middle:.3f}/"
+                 f"{steps[-1]:.3f}/{max(steps):.3f}, peak local ratio {max(ratios):.2f}, "
+                 f"blend steps {min(change):.4f} to {max(change):.4f}\n")
+    report.flush()
+    require(max(gaps) < 0.005, f"{name} visible sky over {max(gaps):.2%} of the interior")
+    require(min(change) > -0.02 and max(change) < (0.3 if ms == 320 else 0.08),
+            f"{name} page changed abruptly, blend steps {min(change):.3f} to {max(change):.3f}")
+    require(max(steps[0], steps[-1]) <= middle,
+            f"{name} endpoint jump, RGB RMS {steps[0]:.2f}/{steps[-1]:.2f} vs {middle:.2f}")
+    require(max(ratios) < 3, f"{name} isolated picture jump, RGB RMS ratio {max(ratios):.2f}")
+
+
+def browser_motion():
+    with (OUT / "F7-firefox.csv").open("w") as trace, (OUT / "F7-firefox.txt").open("w") as report:
+        trace.write("case,seconds,x,y,width,height,dark_fraction,red_minus_blue,rgb_rms\n")
+        for native, mode in ((False, "stock"), (True, "native")):
+            with session("F7") as h:
+                launch(h, native)
+                # Compare the text below the toolbar at its native resolution.
+                region = (290, 260, 990, 630)
+                page = h.screen().crop(region)
+                for ms in (320, 2000):
+                    if ms != 320:
+                        h.reload(CONFIG + f"k.expand_duration({ms})\n")
+                    for expanding, action in ((True, "expand"), (False, "return")):
+                        name = f"firefox-{mode}-{ms}-{action}"
+                        measure(name, movement(h, ms, expanding), ms, expanding, trace, report)
+                    require(page == h.screen().crop(region), f"{name} page pixels changed after return")
+    return "Firefox with both decoration preferences at 320 and 2000 ms"
