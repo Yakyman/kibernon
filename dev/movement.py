@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from activation import at_pixel, check_border
+from apps import check_emacs_geometry
 from check import CONFIG, LOAD_CONFIG, PROBE, argv, board, click_target, frame_intervals, grab, open_load
 from host import FRAMES, ROOT, read, require, session, wait
 from vision import ALT, BOARD, EDGE, FOOT, MENU, TARGET, Box, locate, visible
@@ -111,6 +112,7 @@ def check_widgets(h, name):
 
 
 def f6():
+    check_emacs_geometry()
     config = TRACED + f'k.bind("Super+P", "spawn", {argv("python", PROBE, "pixels")})\n'
     for z in (0.5, 1, 2):
         name = f"F6-{z}x"
@@ -141,7 +143,7 @@ def f6():
             reach(h, locate(before, FOOT), FOOT)
             h.expect("terminal.size", small)
     return (f"0.5x, 1x and 2x after pan, all {FULL.w * FULL.h:,} pixels match, "
-            f"foot {cols}x{rows} to {wide}x{tall}, GTK input and popup without fullscreen")
+            f"foot {cols}x{rows} to {wide}x{tall}, native Emacs buffer, GTK input and popup without fullscreen")
 
 
 def travel(h, original, outward, name, instant=False):

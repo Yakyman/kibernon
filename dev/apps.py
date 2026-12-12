@@ -163,6 +163,48 @@ def f5():
     return "v0.1.0 comparison, kitty XDG, Emacs KDE, Firefox KDE with and without its window button"
 
 
+def check_emacs_geometry():
+    # A grid-sized client can round a floating configure by several pixels.
+    # Check the buffers it actually allocates as well as its XDG geometry.
+    with session("F6") as h:
+        session_bus(h)
+        config = (ROOT / "config/default.lua").read_text()
+        command = argv("env", "WAYLAND_DEBUG=client", "emacs", "--title", "Emacs")
+        h.start(config + f'\nk.bind("F1", "spawn", {command})\n')
+        h.key("F1")
+        mapped(h, "emacs", 0)
+        capture(h, "emacs", "F6-emacs-start")
+        geometry = r"xdg_surface#\d+\.set_window_geometry\(0, 0, (\d+, \d+)\)"
+        initial = re.findall(geometry, read(h.log))[-1]
+        for key, size, phase in (("f", "1280, 800", "expanded"), ("Shift_L+f", initial, "restored")):
+            start = len(read(h.log))
+            h.mod(key)
+
+            def resized():
+                trace = read(h.log)[start:]
+                return (size in re.findall(geometry, trace)
+                        and re.search(rf"create_buffer\(new id wl_buffer#\d+, \d+, {size},", trace))
+
+            wait(resized, f"Emacs did not draw a {size.replace(', ', 'x')} buffer")
+            if phase == "expanded":
+                def fills_output():
+                    image = h.screen()
+                    red = np.asarray(image)[:, :, 0]
+                    edges = (red[0], red[-1], red[:, 0], red[:, -1])
+                    if all((edge > 140).mean() > 0.6 for edge in edges):
+                        return image
+
+                full = wait(fills_output, "Emacs did not reach all four edges")
+                full.save(FRAMES / "F6-emacs-expanded.png")
+            else:
+                wait(lambda: h.screen().getpixel((279, 160)) == (66, 220, 255),
+                     "Emacs did not return to its floating position")
+                capture(h, "emacs", "F6-emacs-restored")
+        lines = (line for line in read(h.log).splitlines()
+                 if ".set_window_geometry(" in line or ".create_buffer(" in line)
+        (OUT / "F6-emacs.txt").write_text("\n".join(lines) + "\n")
+
+
 def host_emacs(h):
     daemon = h.spawn("emacs", "--fg-daemon")
 
