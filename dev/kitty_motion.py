@@ -6,6 +6,7 @@ import signal
 import time
 
 import numpy as np
+from PIL import ImageChops
 
 from check import PROBE
 from continuity import outline, picture, rms
@@ -16,9 +17,55 @@ from vision import Box, peak_ratio, register
 CONFIG = (ROOT / "config/default.lua").read_text()
 SMALL = Box(280, 160, 720, 480)
 LARGE = Box(0, 0, 1280, 800)
+STAR = 240
 
 
-def launch(h, lines=40):
+class Native:
+    """A complete reference picture, with both cursor phases if blinking."""
+
+    def __init__(self, frame, h=None):
+        self.frame = frame
+        self.bounds = outline(frame)
+        self.other = None
+        self.cell = None
+        if h is not None:
+            def changed():
+                image = h.screen()
+                if image != frame:
+                    return image
+
+            self.other = wait(changed, "no blinking cursor in the native picture", 2)
+            diff = ImageChops.difference(frame, self.other)
+            x, y, right, bottom = diff.getbbox()
+            b = self.bounds
+            require(b.x <= x < right <= b.x + b.w and b.y <= y < bottom <= b.y + b.h
+                    and right - x <= 16 and bottom - y <= 32 and diff.getextrema()[0][1] > 100,
+                    f"expected just a cursor blink at rest: {diff.getbbox()}")
+            self.cell = ((x - b.x) / b.w, (y - b.y) / b.h,
+                         (right - b.x) / b.w, (bottom - b.y) / b.h)
+
+    def matches(self, image):
+        return image == self.frame or image == self.other
+
+
+def without_cursor(grid, start, target):
+    # Omit just the observed cells and one filter sample around each.
+    # The unmodified endpoint frames must still match in full.
+    rows, cols = grid.shape[:2]
+    for ref in (start, target):
+        if ref.cell:
+            x, y, right, bottom = ref.cell
+            grid[max(0, int(y * rows) - 1):int(bottom * rows) + 2,
+                 max(0, int(x * cols) - 1):int(right * cols) + 2] = 0
+    return grid
+
+
+def check_sky(gray):
+    # The terminal's default ink is dimmer than the brightest stars.
+    require(gray.getextrema()[1] < STAR, "bright sky visible through kitty")
+
+
+def launch(h, lines=40, *, steady=False):
     # Each line wraps on the small grid and fits on a single row on the large
     # grid. Leave kitty's resize debounce at its default.
     words = "spring summer autumn winter morning evening sunset sunrise forest ocean valley mountain".split()
@@ -27,9 +74,15 @@ def launch(h, lines=40):
     (h.dir / "lines").write_text(text + "\n\n")
     socket = next(p.name for p in h.dir.glob("wayland-*") if p.is_socket())
     h.move(1279, 799)
-    client = h.spawn("kitty", "-o", "cursor_blink_interval=0", "-o", "font_size=11",
+    if not steady:
+        wait(lambda: sum(h.screen().crop(SMALL.crop()).getchannel("R").histogram()[STAR:]) > 20,
+             "no bright stars behind the terminal")
+    # Only the exact whole-view comparison needs a stationary cursor.
+    options = ("-o", "cursor_blink_interval=0", "-o", "font_size=11") if steady else ()
+    client = h.spawn("kitty", *options,
                      "sh", "-c", 'cat "$HOME/lines"; exec python "$1" terminal', "sh", PROBE,
                      env=h.env | {"WAYLAND_DISPLAY": socket})
+    require(steady or client.args[1] == "sh", "expected kitty without option overrides")
     size = h.expect("terminal.size")
     wait(lambda: outline(h.screen()) == SMALL, "kitty did not open at the floating size")
     time.sleep(0.3)
@@ -46,12 +99,15 @@ def drag(h, start, end, resize=False):
 
 
 @cache
-def ordinary_resize():
+def ordinary_resize(steady=False):
     # A full scrollback can change which row is at the top when kitty
     # rewraps. Obtain its own native pictures without using either action.
-    with session("F8", CONFIG) as h:
-        _, small = launch(h)
-        before = h.screen()
+    with session("F8" if steady else "F7", CONFIG) as h:
+        def still():
+            return Native(h.screen(), None if steady else h)
+
+        _, small = launch(h, steady=steady)
+        before = still()
         drag(h, (560, 320), (280, 160))
         drag(h, (660, 420), (1220, 740), resize=True)
         wait(lambda: h.marker("terminal.size") != small, "kitty grid did not grow on ordinary resize")
@@ -59,23 +115,28 @@ def ordinary_resize():
         require(all(a < b for a, b in zip(map(int, small.split()), map(int, large.split()))),
                 f"unexpected grid change from {small} to {large}")
         time.sleep(0.2)
-        expanded = h.screen()
-        LARGE.check(outline(expanded))
+        expanded = still()
+        LARGE.check(expanded.bounds)
         drag(h, (1220, 740), (660, 420), resize=True)
         h.expect("terminal.size", small)
         drag(h, (280, 160), (560, 320))
         time.sleep(0.2)
-        restored = h.screen()
-        SMALL.check(outline(restored))
+        restored = still()
+        SMALL.check(restored.bounds)
+        if not steady:
+            for name, ref in (("start", before), ("large", expanded), ("return", restored)):
+                ref.frame.save(FRAMES / f"F7-kitty-{name}.png")
+                ref.other.save(FRAMES / f"F7-kitty-{name}-blink.png")
         return before, expanded, restored, small, large
 
 
 def kitty_return():
-    before, expanded, restored, small, large = ordinary_resize()
+    before, expanded, restored, small, large = ordinary_resize(steady=True)
+    before, expanded, restored = before.frame, expanded.frame, restored.frame
     restored.save(FRAMES / "F8-kitty-resize-control.png")
     for name, lines in (("short", 8), ("scrollback", 40)):
         with session("F8", CONFIG) as h:
-            launch(h, lines)
+            launch(h, lines, steady=True)
             first = h.screen()
             first.save(FRAMES / f"F8-kitty-{name}-before.png")
             if name == "scrollback":
@@ -103,7 +164,7 @@ def kitty_return():
     return "kitty matched its original frame and its ordinary scrollback resize"
 
 
-def capture(h, client, key, delay):
+def capture(h, client, key, delay, start, target):
     frames = [(0, h.screen())]
     samples = [0]
     stopped = bool(delay)
@@ -112,11 +173,11 @@ def capture(h, client, key, delay):
             client.send_signal(signal.SIGSTOP)
             _, status = os.waitpid(client.pid, os.WUNTRACED)
             require(os.WIFSTOPPED(status), "kitty did not stop")
-        start = time.monotonic()
+        begin = time.monotonic()
         h.x("key", "--delay", 0, "Super_L+" + key)
         while samples[-1] < delay + 0.75:
             image = h.screen()
-            elapsed = time.monotonic() - start
+            elapsed = time.monotonic() - begin
             samples.append(elapsed)
             if image != frames[-1][1]:
                 frames.append((elapsed, image))
@@ -128,27 +189,33 @@ def capture(h, client, key, delay):
             client.send_signal(signal.SIGCONT)
     require(len(samples) > samples[-1] * 40 and max(np.diff(samples)) < 0.08,
             "sparse captures of kitty")
+    # A cursor-only update can precede or follow even an instant resize.
+    while len(frames) > 1 and start.matches(frames[1][1]):
+        del frames[1]
+    while len(frames) > 1 and target.matches(frames[-1][1]) and target.matches(frames[-2][1]):
+        frames.pop()
     require(samples[-1] - frames[-1][0] > 0.12, "kitty never settled")
     return frames
 
 
 def examine(name, frames, delay, start, target, trace, report):
-    require(frames[0][1] == start and frames[-1][1] == target,
+    require(start.matches(frames[0][1]) and target.matches(frames[-1][1]),
             f"{name} did not match native pictures from ordinary resizing")
-    old = picture(start, outline(start))
-    new = picture(target, outline(target))
+    old = without_cursor(picture(start.frame, start.bounds), start, target)
+    new = without_cursor(picture(target.frame, target.bounds), start, target)
     difference = new - old
     require(rms(old, new) > 10, f"{name} indistinct layouts")
-    previous = register(start, outline(start))
+    previous = without_cursor(register(start.frame, start.bounds), start, target)
     residual = np.zeros_like(old)
     steps, weights, errors = [], [], []
     for elapsed, image in frames:
         box = outline(image)
-        pixels = register(image, box)
+        check_sky(image.crop(box.crop()).getchannel("R"))
+        pixels = without_cursor(register(image, box), start, target)
         # Filter away subpixel changes of individual glyphs. Project the
         # remaining change onto the two layouts, and also test the part
         # that projection misses, such as a third, temporary wrapping.
-        delta = picture(image, box) - old
+        delta = without_cursor(picture(image, box), start, target) - old
         weight = np.mean(delta * difference) / np.mean(difference ** 2)
         remainder = delta - weight * difference
         steps.append(rms(pixels, previous))
@@ -185,7 +252,7 @@ def examine(name, frames, delay, start, target, trace, report):
         box = outline(frames[held][1])
         require(abs(weights[held]) < 0.05, f"kitty {name} changed before release")
         if delay > 0.32:
-            require(box == outline(target), f"kitty {name} still moving at release")
+            require(box == target.bounds, f"kitty {name} still moving at release")
         else:
             require(SMALL.w < box.w < LARGE.w, f"kitty {name} missed the moving outline")
 
@@ -204,7 +271,7 @@ def kitty_motion():
                     ("expand", "f", before, expanded, large),
                     ("restore", "Shift_L+f", expanded, restored, small),
                 ):
-                    frames = capture(h, client, key, delay)
+                    frames = capture(h, client, key, delay, source, target)
                     h.expect("terminal.size", size)
                     name = f"{timing}-{action}"
                     if timing == "instant":
@@ -214,8 +281,9 @@ def kitty_motion():
                         frames[1][1].save(FRAMES / f"F7-kitty-{name}-first.png")
                         report.write(f"{name} changed frames {len(frames) - 1}, "
                                      f"first at {frames[1][0] * 1000:.1f} ms\n")
-                        require(len(frames) == 2 and frames[0][1] == source and frames[1][1] == target,
+                        require(len(frames) == 2 and source.matches(frames[0][1])
+                                and target.matches(frames[1][1]),
                                 f"kitty {name} did not show the native layout in one change")
                     else:
                         examine(name, frames, delay, source, target, trace, report)
-    return "kitty reflow with prompt, halfway, post-motion and instant changes"
+    return "default kitty with blinking cursor, prompt, halfway, post-motion and instant reflow"

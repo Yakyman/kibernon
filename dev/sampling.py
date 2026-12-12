@@ -11,7 +11,8 @@ from apps import session_bus
 from check import CONFIG as BASE
 from continuity import outline, rms
 from host import FRAMES, OUT, require, session, wait
-from kitty_motion import CONFIG as KITTY, launch as launch_kitty, ordinary_resize
+from kitty_motion import CONFIG as KITTY, Native, check_sky, launch as launch_kitty
+from kitty_motion import ordinary_resize, without_cursor
 from vision import Box, peak_ratio, register
 
 
@@ -105,19 +106,19 @@ def check_steps(name, rows, samples, summary, duration):
             f"{name} top strip contrast jumped by {modulation.max():.2f}")
 
 
-def measure(h, client, name, start, target, seconds, late, trace, summary):
-    require(h.screen() == start, f"{name} incorrect starting picture")
-    previous, box = start, outline(start)
-    image = gray_in(start, box)
-    grid = register(start, box)
+def measure(h, client, name, start, target, seconds, delay, trace, summary):
+    previous, box = h.screen(), start.bounds
+    require(start.matches(previous), f"{name} incorrect starting picture")
+    image = gray_in(previous, box)
+    grid = without_cursor(register(previous, box), start, target)
     rows = [(0, *box, 0, *contrast(image))]
     samples = [0]
     shots = {}
-    deadline = seconds * (1.5 if late else 1) + 2
-    destination = outline(target)
-    key = "Super_L+f" if destination.w == target.width else "Super_L+Shift_L+f"
+    deadline = max(seconds, delay + seconds / 2) + 2
+    destination = target.bounds
+    key = "Super_L+f" if destination.w == target.frame.width else "Super_L+Shift_L+f"
     try:
-        if late:
+        if delay:
             client.send_signal(signal.SIGSTOP)
             require(os.WIFSTOPPED(os.waitpid(client.pid, os.WUNTRACED)[1]), "client did not stop")
         begin = time.monotonic()
@@ -129,26 +130,33 @@ def measure(h, client, name, start, target, seconds, late, trace, summary):
             bounds = outline(frame)
             gray = gray_in(frame, bounds)
             if bounds != box or gray != image:
-                pixels = register(frame, bounds)
+                if name.startswith("kitty-"):
+                    check_sky(gray)
+                pixels = without_cursor(register(frame, bounds), start, target)
                 delta = rms(pixels, grid)
                 rows.append((elapsed, *bounds, delta, *contrast(gray)))
-                shots.setdefault("first", frame)
-                shots["penultimate"] = previous
+                if delta or bounds != box:
+                    shots.setdefault("first", frame)
+                    shots["penultimate"] = previous
                 if elapsed >= seconds / 2:
                     shots.setdefault("middle", frame)
                 previous, box, image, grid = frame, bounds, gray, pixels
-            if late and elapsed > seconds + 0.4:
-                require(bounds == destination and frame != target,
-                        f"{name} did not hold the old picture at the final size")
+            if delay and elapsed >= delay:
+                if delay >= seconds:
+                    require(bounds == destination and not target.matches(frame),
+                            f"{name} did not hold the old picture at the final size")
+                else:
+                    require(abs(2 * bounds.w - start.bounds.w - destination.w) < 40,
+                            f"{name} missed halfway at release")
                 shots["held"] = frame
                 client.send_signal(signal.SIGCONT)
-                late = False
-            if not late and elapsed > seconds and frame == target:
+                delay = 0
+            if not delay and elapsed > seconds and target.matches(frame):
                 if elapsed - rows[-1][0] > 0.2:
                     break
             require(elapsed < deadline, f"{name} did not settle at native pixels")
     finally:
-        if late:
+        if delay:
             client.send_signal(signal.SIGCONT)
     for label, shot in shots.items():
         shot.save(FRAMES / f"F7-{name}-{label}.png")
@@ -175,15 +183,18 @@ def references(h, name):
             elif time.monotonic() - changed > 0.2 and contrast(gray_in(image, bounds))[0] > 20:
                 return image
 
-        return wait(still, f"{name} did not draw a stable picture", 10)
+        frame = wait(still, f"{name} did not draw a stable picture", 10)
+        return Native(frame, h if name == "emacs" else None)
 
     small = settled(False)
     h.mod("f")
     large = settled(True)
     h.mod("Shift_L+f")
-    wait(lambda: h.screen() == small, f"{name} did not return")
-    large.save(FRAMES / f"F7-{name}-large.png")
-    small.save(FRAMES / f"F7-{name}-1x.png")
+    wait(lambda: small.matches(h.screen()), f"{name} did not return")
+    for label, ref in (("1x", small), ("large", large)):
+        ref.frame.save(FRAMES / f"F7-{name}-{label}.png")
+        if ref.other is not None:
+            ref.other.save(FRAMES / f"F7-{name}-{label}-blink.png")
     return small, large
 
 
@@ -200,11 +211,16 @@ def emacs(trace, summary):
         text = h.dir / "text.txt"
         text.write_text("\n".join(f"{i:04d} " + "A line of text that wraps. " * (4 + i % 3)
                                   for i in range(100)))
-        client = launch(h, "emacs", "-Q", "--eval", "(blink-cursor-mode -1)", text)
+        client = launch(h, "emacs", text)
+        # Leave only the file, without the split welcome buffer.
+        wait(lambda: outline(h.screen()).w < 1000, "Emacs did not open")
+        h.key("Control_L+x")
+        h.key("1")
         small, large = references(h, "emacs")
-        h.reload(CONFIG)
-        measure(h, client, "emacs-320-expand", small, large, 0.32, False, trace, summary)
-        measure(h, client, "emacs-320-restore", large, small, 0.32, False, trace, summary)
+        for ms in (320, 6000):
+            h.reload(CONFIG if ms == 320 else CONFIG + f"k.expand_duration({ms})\n")
+            measure(h, client, f"emacs-{ms}-expand", small, large, ms / 1000, 0, trace, summary)
+            measure(h, client, f"emacs-{ms}-restore", large, small, ms / 1000, 0, trace, summary)
 
 
 def terminal(trace, summary):
@@ -212,12 +228,11 @@ def terminal(trace, summary):
     # from the first one-pixel change in height on the terminal grid.
     before, large, restored, _, _ = ordinary_resize()
     config = KITTY.replace("k.expand_duration(320)", "k.expand_duration(6000)")
-    for late in (False, True):
+    for tag, delay in (("", 0), ("-halfway", 3), ("-late", 6.4)):
         with session("F7", config) as h:
             client, _ = launch_kitty(h)
-            tag = "kitty-6000" + ("-late" if late else "")
-            measure(h, client, f"{tag}-expand", before, large, 6, late, trace, summary)
-            measure(h, client, f"{tag}-restore", large, restored, 6, late, trace, summary)
+            measure(h, client, f"kitty-6000{tag}-expand", before, large, 6, delay, trace, summary)
+            measure(h, client, f"kitty-6000{tag}-restore", large, restored, 6, delay, trace, summary)
 
 
 def magnify(h):
@@ -241,9 +256,9 @@ def stripes(trace, summary):
     with session("F7", CONFIG + "k.expand_duration(0)\n") as h:
         client = launch(h, "python", "-B", Path(__file__).resolve())
         small, large = references(h, "chart")
-        floating.check(outline(small))
+        floating.check(small.bounds)
         for reference in (small, large):
-            sharp, stripe = contrast(gray_in(reference, outline(reference)))
+            sharp, stripe = contrast(gray_in(reference.frame, reference.bounds))
             require(sharp > 60 and stripe > 127, "missing native text or stripes")
         for zoom in (1, 0.5, 2):
             if zoom != 1:
@@ -254,17 +269,18 @@ def stripes(trace, summary):
                     expected = floating.zoom((640, 400), zoom)
                 h.move(1279, 799)
                 time.sleep(0.2)
-                small = h.screen()
-                expected.check(outline(small))
-                small.save(FRAMES / f"F7-chart-{zoom}x.png")
+                small = Native(h.screen())
+                expected.check(small.bounds)
+                small.frame.save(FRAMES / f"F7-chart-{zoom}x.png")
             for duration in (320, 6000):
                 h.reload(CONFIG if duration == 320 else CONFIG + f"k.expand_duration({duration})\n")
                 delayed = zoom == 0.5 or (zoom == 2 and duration == 320)
                 for late in ((False, True) if delayed else (False,)):
                     tag = f"chart-{zoom}x-{duration}" + ("-late" if late else "")
                     for action, a, b in (("expand", small, large), ("restore", large, small)):
-                        measure(h, client, f"{tag}-{action}", a, b, duration / 1000,
-                                late, trace, summary)
+                        seconds = duration / 1000
+                        measure(h, client, f"{tag}-{action}", a, b, seconds,
+                                seconds + 0.4 if late else 0, trace, summary)
 
 
 def sampling():
@@ -274,7 +290,8 @@ def sampling():
         emacs(trace, summary)
         terminal(trace, summary)
         stripes(trace, summary)
-    return "Emacs, 6 s kitty, text and stripes at 0.5x, 1x and 2x with default and 6 s movements"
+    return ("default Emacs and kitty at 320 ms and 6 s, text and stripes "
+            "at 0.5x, 1x and 2x with default and 6 s movements")
 
 
 if __name__ == "__main__":
