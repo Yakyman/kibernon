@@ -133,8 +133,7 @@ impl Renderer {
             // the snapped root. The output and the sky stay at device scale.
             let root = mapping.root.to_i32_round();
             let geometry = space.geometry(view);
-            let mut bounds = geometry.to_physical_precise_round(mapping.scale);
-            bounds.loc += root;
+            let bounds = mapping.bounds(geometry).to_i32_round();
             // Front to back. The mark sits outside the window geometry,
             // above any client-drawn margins but below menus and tooltips.
             for (popup, offset) in PopupManager::popups_for_surface(view.root()) {

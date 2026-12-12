@@ -143,7 +143,12 @@ impl Space {
         let mut camera = self.camera;
         if let Some(expansion) = &self.expansion {
             if expansion.id == view.id && !geometry.size.is_empty() {
-                return Projection::expanding(camera, placement, geometry, expansion.position);
+                return Projection::expanding(
+                    camera.size,
+                    expansion.floating,
+                    geometry,
+                    expansion.position,
+                );
             }
             // Windows above an expanded surface (including its dialogs) share
             // its 1:1 view. Keep the center and the real camera untouched.

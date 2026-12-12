@@ -118,6 +118,20 @@ def browser_border():
             # No one-frame loss of the margin while the outline is still.
             require(len(stationary) >= 2 and max(abs(np.diff(stationary))) < contrast / 2,
                     f"Firefox {action} margin jumped at rest: {stationary}")
+        # An odd client margin falls between output pixels at half zoom.
+        # Dropping that margin must not move the picture or its four strips.
+        h.reload(CONFIG + 'k.bind("Ctrl+Super+O", "zoom", 0.5)\nk.expand_duration(2000)\n')
+        h.x("key", "Control_L+Super_L+o")
+        wait(lambda: outline(h.screen()).w == small.w // 2, "Firefox did not zoom out")
+        half = outline(h.screen())
+        for expanding, action in ((True, "expand"), (False, "return")):
+            frames = movement(h, 2000, expanding, half)
+            frames[0][1].save(FRAMES / f"F4-firefox-half-{action}.png")
+            for _, image in frames:
+                box = outline(image)
+                check_border(image, box, (255, 0, 255), 4)
+                if box.w == half.w and box.h == half.h:
+                    half.check(box)
     return "exact Firefox border at rest and in motion"
 
 

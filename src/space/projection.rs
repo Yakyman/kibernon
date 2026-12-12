@@ -2,10 +2,11 @@
 
 use smithay::utils::{Logical, Physical, Rectangle, Scale, Size};
 
-use crate::{
-    camera::{Camera, Screen, World},
-    engine::Placement,
-};
+use crate::camera::{Camera, Screen, World};
+
+fn snap(point: Screen) -> Screen {
+    (point.x.round(), point.y.round()).into()
+}
 
 #[derive(Clone, Copy)]
 pub struct Projection {
@@ -15,31 +16,36 @@ pub struct Projection {
 
 impl Projection {
     pub(super) fn floating(camera: Camera, location: World, margin: World) -> Self {
-        let root = camera.screen(location - margin);
         Self {
-            root: (root.x.round(), root.y.round()).into(),
+            root: snap(camera.screen(location - margin)),
             scale: camera.zoom.into(),
         }
     }
 
+    pub fn bounds(self, geometry: Rectangle<i32, Logical>) -> Rectangle<f64, Physical> {
+        let rect = geometry.to_f64().to_physical(self.scale);
+        Rectangle::new(self.root + snap(rect.loc), rect.size)
+    }
+
     pub(super) fn expanding(
-        camera: Camera,
-        placement: Placement,
+        output: Size<i32, Physical>,
+        floating: Rectangle<f64, Physical>,
         geometry: Rectangle<i32, Logical>,
         position: f64,
     ) -> Self {
         // Destination bounds are independent of when the client's new buffer arrives.
-        let floating = placement.size.to_f64().to_physical(camera.zoom);
-        let screen = camera.size.to_f64();
+        let screen = output.to_f64();
         let lerp = |start: f64, end: f64| (1.0 - position) * start + position * end;
         let scale = Scale {
-            x: lerp(floating.w, screen.w) / f64::from(geometry.size.w),
-            y: lerp(floating.h, screen.h) / f64::from(geometry.size.h),
+            x: lerp(floating.size.w, screen.w) / f64::from(geometry.size.w),
+            y: lerp(floating.size.h, screen.h) / f64::from(geometry.size.h),
         };
-        let point = camera.screen(placement.location).upscale(1.0 - position);
-        let root = point - geometry.loc.to_f64().to_physical(scale);
+        // Snap the content first. Losing an odd-sized margin at fractional
+        // zoom must not change the rounded position of the visible window.
+        let point = floating.loc.upscale(1.0 - position);
+        let margin = geometry.loc.to_f64().to_physical(scale);
         Self {
-            root: (root.x.round(), root.y.round()).into(),
+            root: snap(point) - snap(margin),
             scale,
         }
     }
@@ -75,20 +81,20 @@ mod tests {
     fn expansion_tracks_the_same_bounds_across_a_buffer_change() {
         let mut camera = Camera::new((1013, 679).into());
         camera.origin = (-10_000_000.75, 10_000_000.25).into();
-        let placement = Placement {
-            location: camera.origin + World::from((-35.25, 57.625)),
-            size: (717, 489).into(),
-        };
-        let original = Rectangle::new((11, 7).into(), placement.size);
+        let location = camera.origin + World::from((-35.25, 57.625));
+        let original = Rectangle::new((11, 7).into(), (717, 489).into());
         let resized = Rectangle::new((4, 6).into(), camera.size.to_logical(1));
         for zoom in [0.125, 0.5, 1.0, 1.25, 2.0, 8.0] {
             camera.zoom = zoom;
+            let start = Projection::floating(camera, location, original.loc.to_f64());
+            let floating = start.bounds(original);
             for progress in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let expected = camera.screen(placement.location).upscale(1.0 - progress);
-                let before = placement.size.to_f64().to_physical(zoom);
-                let size = before.upscale(1.0 - progress) + camera.size.to_f64().upscale(progress);
+                let expected = snap(floating.loc.upscale(1.0 - progress));
+                let size =
+                    floating.size.upscale(1.0 - progress) + camera.size.to_f64().upscale(progress);
                 for geometry in [original, resized] {
-                    let map = Projection::expanding(camera, placement, geometry, progress);
+                    let map = Projection::expanding(camera.size, floating, geometry, progress);
+                    assert_eq!(map.bounds(geometry).loc, expected);
                     let origin = map.root + geometry.loc.to_f64().to_physical(map.scale);
                     assert!((origin.x - expected.x).abs() <= 0.5);
                     assert!((origin.y - expected.y).abs() <= 0.5);
@@ -97,7 +103,7 @@ mod tests {
                     assert!((far.y - f64::from(geometry.size.h)).abs() < 1e-9);
                 }
             }
-            let full = Projection::expanding(camera, placement, resized, 1.0);
+            let full = Projection::expanding(camera.size, floating, resized, 1.0);
             assert_eq!(full.scale, Scale::from(1.0));
             assert_eq!(full.visible(camera.size), resized.to_f64());
         }

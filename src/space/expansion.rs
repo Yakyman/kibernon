@@ -52,6 +52,7 @@ impl Travel {
 pub(super) struct Expansion {
     pub id: WindowId,
     pub position: f64,
+    pub floating: Rectangle<f64, Physical>,
     order: HashMap<WindowId, usize>,
     padding: Size<i32, Logical>,
     travel: Travel,
@@ -140,6 +141,7 @@ impl Space {
         let Some(view) = self.view(id) else { return };
         let size = self.camera.size.to_logical(1);
         let fade = view.request_size(size, Destination::Screen);
+        let floating = self.projection(view).bounds(fade.before);
         let padding = padding(view.window.bbox(), fade.before);
         let order = self
             .stack
@@ -152,6 +154,7 @@ impl Space {
         self.expansion = Some(Expansion {
             id,
             order,
+            floating,
             padding,
             position: 0.0,
             travel: Travel {
