@@ -123,10 +123,11 @@ at that size and keep its normal menus and controls. Kibernon never sets
 the fullscreen state. A program's own requests to maximize, minimize or
 enter fullscreen still leave the view unchanged.
 
-During either movement the old picture fades into the application's redraw.
-If the redraw arrives late, the fade can finish after the window stops moving.
-With a duration of zero, the window switches in one frame when the application
-redraws.
+During either movement Kibernon keeps the original picture while the
+application redraws. It briefly groups consecutive repaints so a temporary
+layout, such as terminal text waiting to wrap, stays out of the blend.
+A late redraw can finish fading in after the window stops moving. With a
+duration of zero, Kibernon waits for the redraw and shows it in one step.
 
 Sharp 1:1 output requires the application to draw at the requested size.
 If a fixed-size client keeps sending a smaller buffer, Kibernon scales
