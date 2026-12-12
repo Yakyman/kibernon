@@ -39,7 +39,6 @@ struct Pictures {
     before: Bounds,
     after: Bounds,
     progress: f32,
-    reversed: bool,
 }
 
 impl Crossfade {
@@ -71,12 +70,11 @@ impl Crossfade {
             && pair.serial == fade.serial
         {
             if pair.revision != fade.revision {
-                // Keep showing live updates until the resize, then preserve
-                // the last old picture and update only the new one.
+                // A desynchronized child can replace its viewport and pixels
+                // before the parent commits the new geometry. Never write
+                // any part of that tree back into the outgoing picture.
                 if !fade.waiting() {
                     pair.paint(renderer, view, pair.after, None)?;
-                } else if !pair.reversed && view.window.geometry() == fade.before {
-                    pair.paint(renderer, view, pair.before, None)?;
                 }
                 pair.revision = fade.revision;
             }
@@ -85,7 +83,6 @@ impl Crossfade {
             let mut pair = Pictures::new(renderer, view, fade)?;
             // Reversing in flight starts with the mixture just displayed.
             let previous = self.element(renderer, view, pair.before);
-            pair.reversed = previous.is_some();
             pair.paint(renderer, view, pair.before, previous)?;
             self.pictures = Some(pair);
         }
@@ -127,7 +124,6 @@ impl Pictures {
             before: Bounds::from_size(a.to_physical(1)),
             after: Bounds::new((0, a.h).into(), b.to_physical(1)),
             progress: 0.0,
-            reversed: false,
         })
     }
 

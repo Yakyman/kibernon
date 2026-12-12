@@ -103,7 +103,9 @@ impl Space {
 
     pub fn fade(&self) -> Option<(&View, &Fade)> {
         let expansion = self.expansion.as_ref()?;
-        if expansion.travel.duration.is_zero() || expansion.fade.progress == 1.0 {
+        // Even an instant switch needs the old picture until the root
+        // commits the new size. Children can already have resized.
+        if expansion.fade.progress == 1.0 {
             return None;
         }
         Some((self.view(expansion.id)?, &expansion.fade))
