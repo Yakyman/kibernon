@@ -28,8 +28,12 @@ k.bind(mod .. "+Q", "close")
 k.bind(mod .. "+Shift+Escape", "quit")
 
 k.bind(mod .. "+Return", "spawn", { "kitty" })
-k.bind(mod .. "+B", "spawn", { "firefox" })
-k.bind(mod .. "+E", "spawn", { "emacsclient", "-c", "-n", "-a", "" })
+-- Use a separate Firefox profile and a standalone editor in this session.
+k.bind(mod .. "+B", "spawn", { "sh", "-c", [[
+    d="${XDG_DATA_HOME:-$HOME/.local/share}/kibernon/firefox"
+    mkdir -p -m 700 "$d" && exec firefox --profile "$d"
+]] })
+k.bind(mod .. "+E", "spawn", { "emacs" })
 
 k.autostart({
     -- { "kitty" },

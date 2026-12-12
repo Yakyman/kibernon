@@ -24,10 +24,21 @@ fn explicit_engine_has_no_implicit_bindings() {
 }
 
 #[test]
-fn shipped_bindings_differ_only_in_the_modifier() {
+fn shipped_configs_share_controls_and_use_session_specific_launches() {
     let defaults = include_str!("../../config/default.lua");
     let nested = include_str!("../../config/nested.lua");
-    assert_eq!(defaults.replacen("Super", "Alt", 1), nested);
+    for (source, expected) in [(defaults, "Super"), (nested, "Alt")] {
+        assert!(source.starts_with(&format!("local mod = \"{expected}\"")));
+    }
+    let shared = |source: &str| {
+        let (controls, launches) = source.split_once("k.bind(mod .. \"+Return\"").unwrap();
+        let (_, autostart) = launches.split_once("k.autostart(").unwrap();
+        format!("{controls}{autostart}")
+    };
+    assert_eq!(
+        shared(&defaults.replacen("Super", "Alt", 1)),
+        shared(nested)
+    );
     let mods = ModifiersState {
         logo: true,
         caps_lock: true,
@@ -82,6 +93,14 @@ fn shipped_bindings_differ_only_in_the_modifier() {
     let nested = compile(nested).unwrap();
     assert_eq!(nested.actions(&mods, Control::WheelDown), None);
     let alt = ModifiersState { alt: true, ..plain };
+    assert_eq!(
+        nested.actions(&alt, key("Return")),
+        config.actions(&mods, key("Return"))
+    );
+    assert_eq!(
+        nested.actions(&alt, key("e")),
+        Some(vec![Action::Spawn(vec!["emacs".into()])])
+    );
     assert_eq!(
         nested.actions(&alt, Control::WheelDown),
         Some(vec![Action::Zoom(0.8)])
