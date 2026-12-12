@@ -15,6 +15,7 @@ from continuity import SECONDS, continuity, outline
 from host import FRAMES, OUT, ROOT, read, require, session, wait
 from kitty_motion import kitty_motion, kitty_return
 from sampling import sampling
+from stages import stages
 from vision import ALT, BOARD, EDGE, FOOT, MENU, TARGET, Box, locate, visible
 
 
@@ -329,7 +330,7 @@ def f7():
         h.expect("fixed.size", "720 480")
         restored, _, _ = travel(h, window, False, "F7-fixed-restore", instant=True)
         require(restored == before, "fixed-size window did not return exactly")
-    apps = ", ".join((reverse_movement(), kitty_motion(), browser_motion(), sampling()))
+    apps = ", ".join((reverse_movement(), stages(), kitty_motion(), browser_motion(), sampling()))
     continuity(MOVEMENT)
     return (f"{outward}/{inward} ordered intermediate frames in {up}/{down} ms, "
             "instant frames match, input and popup both ways, caught up after a pause, "
