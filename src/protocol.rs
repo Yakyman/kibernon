@@ -11,8 +11,8 @@ use smithay::{
     wayland::{
         buffer::BufferHandler,
         compositor::{
-            CompositorClientState, CompositorHandler, CompositorState, get_parent,
-            is_sync_subsurface,
+            BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
+            SurfaceAttributes, get_parent, is_sync_subsurface, with_states,
         },
         output::OutputHandler,
         selection::{
@@ -42,6 +42,12 @@ impl CompositorHandler for Server {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
+        // Smithay consumes the attachment in its commit handler.
+        let attached = self.space.expanded().is_some()
+            && with_states(surface, |states| {
+                let mut attrs = states.cached_state.get::<SurfaceAttributes>();
+                matches!(attrs.current().buffer, Some(BufferAssignment::NewBuffer(_)))
+            });
         on_commit_buffer_handler::<Self>(surface);
         if is_sync_subsurface(surface) {
             return;
@@ -50,7 +56,7 @@ impl CompositorHandler for Server {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
-        self.shell_commit(&root);
+        self.shell_commit(&root, attached);
         self.dirty = true;
     }
 }

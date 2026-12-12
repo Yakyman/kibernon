@@ -287,8 +287,8 @@ impl Server {
         }
     }
 
-    pub fn committed_size(&mut self, id: WindowId, size: Dimensions) {
-        if self.space.expansion_commit(id) {
+    pub fn committed_size(&mut self, id: WindowId, size: Dimensions, repainted: bool) {
+        if self.space.expansion_commit(id, repainted) {
             return;
         }
         let mut placement = self.space.placement(id);

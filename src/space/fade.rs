@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use smithay::utils::{Logical, Serial, Size};
+use smithay::utils::{Logical, Rectangle, Serial, Size};
 
 type Dimensions = Size<i32, Logical>;
 
@@ -16,7 +16,7 @@ pub(super) fn smooth(elapsed: Duration, duration: Duration) -> f64 {
 /// the client sends a picture that fits the requested geometry.
 pub struct Fade {
     pub serial: Serial,
-    pub before: Dimensions,
+    pub before: Rectangle<i32, Logical>,
     pub after: Dimensions,
     pub revision: u64,
     pub progress: f64,
@@ -24,7 +24,7 @@ pub struct Fade {
 }
 
 impl Fade {
-    pub(super) fn new(serial: Serial, before: Dimensions, after: Dimensions) -> Self {
+    pub(super) fn new(serial: Serial, before: Rectangle<i32, Logical>, after: Dimensions) -> Self {
         Self {
             serial,
             before,
@@ -39,13 +39,19 @@ impl Fade {
         self.arrival.is_none()
     }
 
-    pub(super) fn commit(&mut self, serial: Option<Serial>, size: Dimensions, now: Instant) {
+    pub(super) fn commit(
+        &mut self,
+        serial: Option<Serial>,
+        size: Dimensions,
+        repainted: bool,
+        now: Instant,
+    ) {
         self.revision += 1;
-        // A client can acknowledge the configure and commit its old geometry
-        // before attaching the resized buffer. Allow clients to round the size.
+        // A client can acknowledge the configure and even set the new XDG
+        // geometry before attaching its picture. A rounded size is valid too.
         if self.waiting()
             && serial.is_some_and(|current| current >= self.serial)
-            && (size != self.before || size == self.after)
+            && (self.before.size == self.after || (repainted && size != self.before.size))
         {
             self.arrival = Some(now);
         }
@@ -77,17 +83,18 @@ mod tests {
         let after = (1280, 800).into();
         for delay in [0, 60, 160, 319, 600] {
             let arrival = start + Duration::from_millis(delay);
-            let mut fade = Fade::new(7.into(), before, after);
-            fade.commit(Some(6.into()), after, start);
-            fade.commit(Some(7.into()), before, start);
+            let mut fade = Fade::new(7.into(), Rectangle::from_size(before), after);
+            fade.commit(Some(6.into()), after, true, start);
+            fade.commit(Some(7.into()), before, true, start);
+            fade.commit(Some(7.into()), after, false, start);
             assert!(!fade.advance(start, duration, arrival));
             assert!(fade.waiting());
-            fade.commit(Some(8.into()), after, arrival);
+            fade.commit(Some(8.into()), after, true, arrival);
             assert!(fade.advance(start, duration, arrival));
             assert_eq!(fade.progress, 0.0);
             let end = (start + duration).max(arrival + duration / 2);
             let middle = arrival + (end - arrival) / 2;
-            fade.commit(Some(8.into()), after, middle);
+            fade.commit(Some(8.into()), after, true, middle);
             assert!(fade.advance(start, duration, middle));
             assert_eq!(fade.progress, 0.5);
             assert!(!fade.advance(start, duration, end));
@@ -99,8 +106,8 @@ mod tests {
     fn an_instant_resize_never_blends() {
         let now = Instant::now();
         let size = (1280, 800).into();
-        let mut fade = Fade::new(2.into(), size, size);
-        fade.commit(Some(2.into()), size, now);
+        let mut fade = Fade::new(2.into(), Rectangle::from_size(size), size);
+        fade.commit(Some(2.into()), size, false, now);
         assert!(!fade.advance(now, Duration::ZERO, now));
         assert_eq!(fade.progress, 1.0);
     }

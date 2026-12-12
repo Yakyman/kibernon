@@ -132,7 +132,7 @@ impl Renderer {
             // Scale the complete surface tree, including popup offsets, about
             // the snapped root. The output and the sky stay at device scale.
             let root = mapping.root.to_i32_round();
-            let geometry = view.window.geometry();
+            let geometry = space.geometry(view);
             let mut bounds = geometry.to_physical_precise_round(mapping.scale);
             bounds.loc += root;
             if let Some(picture) = self.fade.element(renderer, view, bounds) {

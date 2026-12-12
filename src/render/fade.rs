@@ -75,7 +75,7 @@ impl Crossfade {
                 // the last old picture and update only the new one.
                 if !fade.waiting() {
                     pair.paint(renderer, view, pair.after, None)?;
-                } else if !pair.reversed && view.window.geometry().size == fade.before {
+                } else if !pair.reversed && view.window.geometry() == fade.before {
                     pair.paint(renderer, view, pair.before, None)?;
                 }
                 pair.revision = fade.revision;
@@ -115,7 +115,7 @@ impl Crossfade {
 
 impl Pictures {
     fn new(renderer: &mut GlesRenderer, view: &View, fade: &Fade) -> Result<Self, GlesError> {
-        let a = fade.before;
+        let a = fade.before.size;
         let b = fade.after;
         let size = (a.w.max(b.w), a.h + b.h).into();
         let texture = renderer.create_buffer(Fourcc::Abgr8888, size)?;

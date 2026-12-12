@@ -5,7 +5,7 @@ use std::{
 
 use smithay::{
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State,
-    utils::{Logical, Physical, Size},
+    utils::{Logical, Physical, Rectangle, Size},
 };
 
 use super::{Fade, Space, View, WindowId, fade::smooth};
@@ -69,7 +69,7 @@ impl View {
         self.set_size(size, destination);
         Fade::new(
             self.toplevel().send_configure(),
-            self.window.geometry().size,
+            self.window.geometry(),
             size,
         )
     }
@@ -78,6 +78,18 @@ impl View {
 impl Space {
     pub fn expanded(&self) -> Option<WindowId> {
         self.expansion.as_ref().map(|expansion| expansion.id)
+    }
+
+    /// Geometry belongs to the picture on screen. Ignore a geometry-only
+    /// commit until the corresponding content is available, even at duration zero.
+    pub fn geometry(&self, view: &View) -> Rectangle<i32, Logical> {
+        if let Some(e) = &self.expansion
+            && e.id == view.id
+            && e.fade.waiting()
+        {
+            return e.fade.before;
+        }
+        view.window.geometry()
     }
 
     pub fn fade(&self) -> Option<(&View, &Fade)> {
@@ -168,7 +180,7 @@ impl Space {
         false
     }
 
-    pub fn expansion_commit(&mut self, id: WindowId) -> bool {
+    pub fn expansion_commit(&mut self, id: WindowId, repainted: bool) -> bool {
         let Some(expansion) = self.expansion.as_mut().filter(|e| e.id == id) else {
             return false;
         };
@@ -176,6 +188,7 @@ impl Space {
             expansion.fade.commit(
                 view.committed_serial(),
                 view.window.geometry().size,
+                repainted,
                 Instant::now(),
             );
         }

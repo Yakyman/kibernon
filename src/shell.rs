@@ -61,17 +61,21 @@ impl Server {
         self.focus(next);
     }
 
-    pub fn shell_commit(&mut self, root: &WlSurface) {
+    pub fn shell_commit(&mut self, root: &WlSurface, attached: bool) {
         if let Some(view) = self.space.find(root) {
             let id = view.id;
-            let mapped = !view.window.bbox().is_empty();
+            let previous = view.window.bbox();
+            let mapped = !previous.is_empty();
             view.window.on_commit();
             if !mapped && !view.toplevel().is_initial_configure_sent() {
                 view.toplevel().send_configure();
             }
             let size = view.window.geometry().size;
             if !size.is_empty() {
-                self.committed_size(id, size);
+                // A synchronized subsurface or viewport can resize the tree
+                // without a new buffer on the root surface.
+                let repainted = attached || previous != view.window.bbox();
+                self.committed_size(id, size, repainted);
                 if !mapped {
                     self.raise_and_focus(Some(id));
                 }

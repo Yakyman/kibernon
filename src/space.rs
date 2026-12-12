@@ -138,7 +138,7 @@ pub struct Hit {
 
 impl Space {
     pub fn projection(&self, view: &View) -> Projection {
-        let geometry = view.window.geometry();
+        let geometry = self.geometry(view);
         let placement = self.placement(view.id);
         let mut camera = self.camera;
         if let Some(expansion) = &self.expansion {
