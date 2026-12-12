@@ -1,4 +1,5 @@
 mod border;
+mod fade;
 
 use std::time::Instant;
 
@@ -8,18 +9,21 @@ use smithay::{
         renderer::{
             damage::OutputDamageTracker,
             element::{
-                AsRenderElements, memory::MemoryRenderBufferRenderElement, render_elements,
-                solid::SolidColorRenderElement, surface::WaylandSurfaceRenderElement,
+                AsRenderElements, Kind,
+                memory::MemoryRenderBufferRenderElement,
+                render_elements,
+                solid::SolidColorRenderElement,
+                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
                 utils::RescaleRenderElement,
             },
-            gles::GlesRenderer,
+            gles::{GlesRenderer, element::TextureShaderElement},
         },
         winit::{WinitEventLoop, WinitGraphicsBackend, init_from_attributes},
     },
-    desktop::space::SpaceElement,
+    desktop::{PopupManager, space::SpaceElement},
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::winit::{dpi::LogicalSize, window::Window},
-    utils::{Physical, Size, Transform},
+    utils::{Physical, Point, Scale, Size, Transform},
 };
 
 use crate::{Result as AppResult, sky::Sky};
@@ -27,8 +31,19 @@ use crate::{Result as AppResult, sky::Sky};
 render_elements! {
     Scene<=GlesRenderer>;
     Surface=RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Blend=TextureShaderElement,
     Border=SolidColorRenderElement,
     Sky=MemoryRenderBufferRenderElement<GlesRenderer>,
+}
+
+fn scaled(
+    surfaces: Vec<WaylandSurfaceRenderElement<GlesRenderer>>,
+    root: Point<i32, Physical>,
+    scale: Scale<f64>,
+) -> impl Iterator<Item = Scene> {
+    surfaces.into_iter().map(move |element| {
+        Scene::Surface(RescaleRenderElement::from_element(element, root, scale))
+    })
 }
 
 pub struct Renderer {
@@ -37,6 +52,7 @@ pub struct Renderer {
     damage: OutputDamageTracker,
     sky: Sky,
     outline: border::Outline,
+    fade: fade::Crossfade,
     start: Instant,
 }
 
@@ -46,7 +62,11 @@ impl Renderer {
             .with_title("Kibernon")
             .with_inner_size(LogicalSize::new(1280, 800))
             .with_decorations(false);
-        let (backend, events) = init_from_attributes(attrs)?;
+        let (mut backend, events) = init_from_attributes(attrs)?;
+        let fade = {
+            let (renderer, mut target) = backend.bind()?;
+            fade::Crossfade::new(renderer, &mut target)?
+        };
         let output = Output::new(
             "nested".to_string(),
             PhysicalProperties {
@@ -61,6 +81,7 @@ impl Renderer {
         Ok((
             Self {
                 backend,
+                fade,
                 output,
                 damage,
                 sky: Sky::default(),
@@ -85,6 +106,11 @@ impl Renderer {
         output.set_preferred(mode);
     }
 
+    pub fn prepare(&mut self, space: &Space) -> AppResult<()> {
+        self.fade.prepare(self.backend.renderer(), space)?;
+        Ok(())
+    }
+
     /// Return whether a frame was submitted to the host.
     pub fn draw(&mut self, space: &Space, border: Border) -> AppResult<bool> {
         let camera = space.camera;
@@ -106,23 +132,31 @@ impl Renderer {
             // Scale the complete surface tree, including popup offsets, about
             // the snapped root. The output and the sky stay at device scale.
             let root = mapping.root.to_i32_round();
-            let surfaces: Vec<WaylandSurfaceRenderElement<_>> =
-                view.window.render_elements(renderer, root, 1.0.into(), 1.0);
-            elements.extend(surfaces.into_iter().map(|element| {
-                Scene::Surface(RescaleRenderElement::from_element(
-                    element,
-                    root,
-                    mapping.scale,
-                ))
-            }));
+            let geometry = view.window.geometry();
+            let mut bounds = geometry.to_physical_precise_round(mapping.scale);
+            bounds.loc += root;
+            if let Some(picture) = self.fade.element(renderer, view, bounds) {
+                // Popups remain live above the two pictures of their parent.
+                for (popup, offset) in PopupManager::popups_for_surface(view.root()) {
+                    let location = geometry.loc + offset - popup.geometry().loc;
+                    let surfaces = render_elements_from_surface_tree(
+                        renderer,
+                        popup.wl_surface(),
+                        root + location.to_physical(1),
+                        1.0,
+                        1.0,
+                        Kind::Unspecified,
+                    );
+                    elements.extend(scaled(surfaces, root, mapping.scale));
+                }
+                elements.push(picture);
+            } else {
+                let surfaces = view.window.render_elements(renderer, root, 1.0.into(), 1.0);
+                elements.extend(scaled(surfaces, root, mapping.scale));
+            }
             // Elements are front to back. Keep the mark behind this window
             // and its popups, in the same stacking position as their owner.
             if space.focus == Some(view.id) && border.width > 0 {
-                let mut bounds = view
-                    .window
-                    .geometry()
-                    .to_physical_precise_round(mapping.scale);
-                bounds.loc += root;
                 elements.extend(self.outline.elements(bounds, border).map(Scene::Border));
             }
         }

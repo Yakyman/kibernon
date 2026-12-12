@@ -199,9 +199,14 @@ pub fn run(config: Config) -> Result<()> {
             server.maintain();
             maintenance = Instant::now() + interval;
         }
+        let now = Instant::now();
+        let moving = server.redraw && server.space.advance(now);
+        // Capture the outgoing window before flushing a size request. The
+        // client may commit its replacement before the next host redraw.
+        if server.dirty || server.redraw {
+            renderer.prepare(&server.space)?;
+        }
         if server.redraw {
-            let now = Instant::now();
-            let moving = server.space.advance(now);
             server.refresh_pointer();
             let submitted = renderer.draw(&server.space, server.config.border)?;
             // Identical rounded bounds can leave the output undamaged. No
