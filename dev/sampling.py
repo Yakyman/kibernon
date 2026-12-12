@@ -11,6 +11,7 @@ from apps import session_bus
 from check import CONFIG as BASE
 from continuity import outline, rms
 from host import FRAMES, OUT, require, session, wait
+from kitty_motion import CONFIG as KITTY, launch as launch_kitty, ordinary_resize
 from vision import Box, peak_ratio, register
 
 
@@ -206,6 +207,19 @@ def emacs(trace, summary):
         measure(h, client, "emacs-320-restore", large, small, 0.32, False, trace, summary)
 
 
+def terminal(trace, summary):
+    # A long movement separates the first one-pixel change in width
+    # from the first one-pixel change in height on the terminal grid.
+    before, large, restored, _, _ = ordinary_resize()
+    config = KITTY.replace("k.expand_duration(320)", "k.expand_duration(6000)")
+    for late in (False, True):
+        with session("F7", config) as h:
+            client, _ = launch_kitty(h)
+            tag = "kitty-6000" + ("-late" if late else "")
+            measure(h, client, f"{tag}-expand", before, large, 6, late, trace, summary)
+            measure(h, client, f"{tag}-restore", large, restored, 6, late, trace, summary)
+
+
 def magnify(h):
     # Keep the entire outline visible when the camera doubles the size.
     h.wheel(4, (640, 400))
@@ -258,8 +272,9 @@ def sampling():
           (OUT / "F7-sampling.csv").open("w") as trace):
         trace.write("case,seconds,x,y,width,height,rgb_rms,sharpness,strip_deviation\n")
         emacs(trace, summary)
+        terminal(trace, summary)
         stripes(trace, summary)
-    return "Emacs, text and stripes at 0.5x, 1x and 2x with default and 6 s movements"
+    return "Emacs, 6 s kitty, text and stripes at 0.5x, 1x and 2x with default and 6 s movements"
 
 
 if __name__ == "__main__":
