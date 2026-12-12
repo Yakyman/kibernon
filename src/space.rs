@@ -1,6 +1,8 @@
 mod expansion;
+mod fade;
 mod projection;
 
+pub use fade::Fade;
 pub use projection::Projection;
 
 use std::collections::HashSet;

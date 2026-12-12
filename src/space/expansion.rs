@@ -5,10 +5,10 @@ use std::{
 
 use smithay::{
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State,
-    utils::{Logical, Physical, Serial, Size},
+    utils::{Logical, Physical, Size},
 };
 
-use super::{Space, View, WindowId};
+use super::{Fade, Space, View, WindowId, fade::smooth};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Destination {
@@ -37,9 +37,7 @@ impl Travel {
         if elapsed >= self.duration {
             return self.target();
         }
-        let t = elapsed.as_secs_f64() / self.duration.as_secs_f64();
-        let eased = t * t * (3.0 - 2.0 * t);
-        self.from + (self.target() - self.from) * eased
+        self.from + (self.target() - self.from) * smooth(elapsed, self.duration)
     }
 }
 
@@ -50,7 +48,7 @@ pub(super) struct Expansion {
     pub position: f64,
     order: HashMap<WindowId, usize>,
     travel: Travel,
-    pending: Option<Serial>,
+    fade: Fade,
 }
 
 impl View {
@@ -67,15 +65,27 @@ impl View {
         });
     }
 
-    fn request_size(&self, size: Size<i32, Logical>, destination: Destination) -> Serial {
+    fn request_size(&self, size: Size<i32, Logical>, destination: Destination) -> Fade {
         self.set_size(size, destination);
-        self.toplevel().send_configure()
+        Fade::new(
+            self.toplevel().send_configure(),
+            self.window.geometry().size,
+            size,
+        )
     }
 }
 
 impl Space {
     pub fn expanded(&self) -> Option<WindowId> {
         self.expansion.as_ref().map(|expansion| expansion.id)
+    }
+
+    pub fn fade(&self) -> Option<(&View, &Fade)> {
+        let expansion = self.expansion.as_ref()?;
+        if expansion.travel.duration.is_zero() || expansion.fade.progress == 1.0 {
+            return None;
+        }
+        Some((self.view(expansion.id)?, &expansion.fade))
     }
 
     pub fn expand(&mut self, start: Instant, duration: Duration) {
@@ -85,7 +95,7 @@ impl Space {
         }
         let Some(view) = self.view(id) else { return };
         let size = self.camera.size.to_logical(1);
-        let serial = view.request_size(size, Destination::Screen);
+        let fade = view.request_size(size, Destination::Screen);
         let order = self
             .stack
             .iter()
@@ -104,7 +114,7 @@ impl Space {
                 from: 0.0,
                 destination: Destination::Screen,
             },
-            pending: Some(serial),
+            fade,
         });
     }
 
@@ -115,7 +125,7 @@ impl Space {
         }
         let id = expansion.id;
         let view = self.stack.iter().find(|view| view.id == id)?;
-        expansion.pending = Some(view.request_size(self.engine.get(id).size, Destination::Space));
+        expansion.fade = view.request_size(self.engine.get(id).size, Destination::Space);
         expansion.travel = Travel {
             start,
             duration,
@@ -131,7 +141,7 @@ impl Space {
             && expansion.travel.destination == Destination::Screen
             && let Some(view) = self.stack.iter().find(|view| view.id == expansion.id)
         {
-            expansion.pending = Some(view.request_size(size.to_logical(1), Destination::Screen));
+            expansion.fade = view.request_size(size.to_logical(1), Destination::Screen);
         }
     }
 
@@ -142,14 +152,17 @@ impl Space {
         let Some(expansion) = self.expansion.as_mut() else {
             return false;
         };
-        if expansion.pending.is_some() && expansion.travel.duration.is_zero() {
+        if expansion.fade.waiting() && expansion.travel.duration.is_zero() {
             return false;
         }
         expansion.position = expansion.travel.position(now);
-        if expansion.position != expansion.travel.target() {
+        let fading = expansion
+            .fade
+            .advance(expansion.travel.start, expansion.travel.duration, now);
+        if expansion.position != expansion.travel.target() || fading {
             return true;
         }
-        if expansion.travel.destination == Destination::Space && expansion.pending.is_none() {
+        if expansion.travel.destination == Destination::Space && !expansion.fade.waiting() {
             self.end_expansion();
         }
         false
@@ -159,13 +172,12 @@ impl Space {
         let Some(expansion) = self.expansion.as_mut().filter(|e| e.id == id) else {
             return false;
         };
-        if let Some(serial) = expansion.pending
-            && let Some(view) = self.stack.iter().find(|view| view.id == id)
-            && view
-                .committed_serial()
-                .is_some_and(|current| current >= serial)
-        {
-            expansion.pending = None;
+        if let Some(view) = self.stack.iter().find(|view| view.id == id) {
+            expansion.fade.commit(
+                view.committed_serial(),
+                view.window.geometry().size,
+                Instant::now(),
+            );
         }
         true
     }
