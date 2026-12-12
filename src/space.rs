@@ -127,13 +127,27 @@ impl Space {
     pub fn projection(&self, view: &View) -> Projection {
         let geometry = view.window.geometry();
         let placement = self.placement(view.id);
-        if let Some(expansion) = &self.expansion
-            && expansion.id == view.id
-            && !geometry.size.is_empty()
-        {
-            return Projection::expanding(self.camera, placement, geometry, expansion.position);
+        let mut camera = self.camera;
+        if let Some(expansion) = &self.expansion {
+            if expansion.id == view.id && !geometry.size.is_empty() {
+                return Projection::expanding(camera, placement, geometry, expansion.position);
+            }
+            // Windows above an expanded surface (including its dialogs) share
+            // its 1:1 view. Keep the center and the real camera untouched.
+            if camera.zoom != 1.0
+                && self
+                    .stack
+                    .iter()
+                    .rev()
+                    .take_while(|v| v.id != expansion.id)
+                    .any(|v| v.id == view.id)
+            {
+                let center = camera.size.to_f64().to_point().downscale(2.0);
+                let factor = 1.0 + expansion.position * (1.0 / camera.zoom - 1.0);
+                camera.zoom_at(center, factor);
+            }
         }
-        Projection::floating(self.camera, placement.location, geometry.loc.to_f64())
+        Projection::floating(camera, placement.location, geometry.loc.to_f64())
     }
 
     pub fn hit(&self, pixel: Screen) -> Option<Hit> {
