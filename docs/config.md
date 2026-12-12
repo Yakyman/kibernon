@@ -121,6 +121,10 @@ at that size and keep its normal menus and controls. Kibernon never sets
 the fullscreen state. A program's own requests to maximize, minimize or
 enter fullscreen still leave the view unchanged.
 
+Sharp 1:1 output requires the application to draw at the requested size.
+If a fixed-size client keeps sending a smaller buffer, Kibernon scales
+that buffer to fill the screen.
+
 **Super+Shift+F** restores the expanded window to its original position,
 size and stacking order. The camera stays in place throughout. The restored
 window remains active even if the pointer now rests over another window.
