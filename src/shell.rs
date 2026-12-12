@@ -31,6 +31,9 @@ impl Server {
         if id.is_some() && self.space.focus == id {
             return;
         }
+        // A menu can hold the keyboard even after a new client has mapped.
+        // Dismiss it before transferring focus to the new toplevel.
+        self.end_popup_grab();
         self.space.focus = id;
         for view in &self.space.stack {
             if !view.window.bbox().is_empty() && view.window.set_activated(id == Some(view.id)) {
@@ -195,6 +198,7 @@ impl XdgShellHandler for Server {
         keyboard.set_focus(self, grab.current_grab(), serial);
         keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
         pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        self.popup_grab = Some(grab);
     }
 }
 

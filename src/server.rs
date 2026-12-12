@@ -9,7 +9,7 @@ use std::{
 use kibernon::{config::Config, space::Space};
 use smithay::{
     backend::{renderer::ImportMemWl, winit::WinitEvent},
-    desktop::PopupManager,
+    desktop::{PopupGrab, PopupManager},
     input::{Seat, SeatState, keyboard::XkbConfig},
     output::Output,
     reexports::{
@@ -36,6 +36,7 @@ pub struct Server {
     pub shm: ShmState,
     pub data_device: DataDeviceState,
     pub popups: PopupManager,
+    pub popup_grab: Option<PopupGrab<Self>>,
     pub space: Space,
     pub input: Input,
     pub config: Config,
@@ -74,6 +75,7 @@ impl Server {
             seat_state: seats,
             shm,
             popups: PopupManager::default(),
+            popup_grab: None,
             space,
             input,
             config,
@@ -191,6 +193,9 @@ pub fn run(config: Config) -> Result<()> {
             &mut server,
         )?;
         server.popups.cleanup();
+        if server.popup_grab.as_ref().is_some_and(PopupGrab::has_ended) {
+            server.end_popup_grab();
+        }
         if Instant::now() >= maintenance {
             server.maintain();
             maintenance = Instant::now() + interval;

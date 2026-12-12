@@ -15,6 +15,7 @@ use smithay::{
         AbsolutePositionEvent, Axis, ButtonState, Event, InputBackend, InputEvent, KeyState,
         KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
     },
+    desktop::PopupUngrabStrategy,
     input::{
         keyboard::FilterResult,
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
@@ -280,6 +281,20 @@ impl Server {
             }
         }
         self.refresh_pointer();
+    }
+
+    pub fn end_popup_grab(&mut self) {
+        let Some(mut popup) = self.popup_grab.take() else {
+            return;
+        };
+        if !popup.has_ended() {
+            popup.ungrab(PopupUngrabStrategy::All);
+        }
+        let pointer = self.seat.get_pointer().unwrap();
+        if pointer.has_grab(popup.serial()) {
+            // Releasing the popup pointer grab releases its keyboard grab too.
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), self.input.time);
+        }
     }
 
     pub fn release_inputs(&mut self) {
