@@ -9,9 +9,12 @@ from PIL import Image
 
 from activation import at_pixel, check_border
 from apps import check_emacs_geometry
+from browser_motion import browser_motion
 from check import CONFIG, LOAD_CONFIG, PROBE, argv, board, click_target, frame_intervals, grab, open_load
 from continuity import SECONDS, continuity, outline
 from host import FRAMES, OUT, ROOT, read, require, session, wait
+from kitty_motion import kitty_motion, kitty_return
+from sampling import sampling
 from vision import ALT, BOARD, EDGE, FOOT, MENU, TARGET, Box, locate, visible
 
 
@@ -287,11 +290,12 @@ def f7():
         h.expect("fixed.size", "720 480")
         restored, _, _ = travel(h, window, False, "F7-fixed-restore", instant=True)
         require(restored == before, "fixed-size window did not return exactly")
+    apps = ", ".join((kitty_motion(), browser_motion(), sampling()))
     continuity(MOVEMENT)
     return (f"{outward}/{inward} ordered intermediate frames in {up}/{down} ms, "
             "instant frames match, input and popup both ways, caught up after a pause, "
             f"smooth outline and content in 12 GTK and foot runs at {SECONDS} s "
-            "with early, halfway and post-motion redraws")
+            f"with early, halfway and post-motion redraws, {apps}")
 
 
 def f8():
@@ -320,7 +324,8 @@ def f8():
             reach(h, locate(before))
             after = h.shot(name + "-restored")
             require(before.tobytes() == after.tobytes(), f"view differed after return at {z}x")
-    return "identical whole frames and native sizes at 0.5x, 1x and 2x after camera and grab controls"
+    return ("identical whole frames and native sizes at 0.5x, 1x and 2x after camera and grab controls, "
+            + kitty_return())
 
 
 def f9():

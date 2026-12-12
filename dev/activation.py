@@ -4,6 +4,7 @@ import subprocess
 
 import numpy as np
 
+from browser_motion import browser_border
 from check import CONFIG, PROBE
 from host import FRAMES, ROOT, require, session, wait
 from vision import ALT, BOARD, Box, locate, visible
@@ -223,7 +224,8 @@ def f4():
         h.reload(marked(GREEN, 0))
         unmarked = inspect("disabled", 2, left, GREEN, 0)
         check_unmarked(unmarked, sky, original, (left.zoom(CENTER, 2), right.zoom(CENTER, 2)))
-    return "exact border pixels during grabs and at 0.5x, 1x, 2x, live color, 3px to 7px to off"
+    return ("exact border pixels during grabs and at 0.5x, 1x, 2x, live color, 3px to 7px to off, "
+            + browser_border())
 
 
 def f14():
