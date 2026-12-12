@@ -62,6 +62,13 @@ def mapped(h, name, offset, host=False):
     wait(active, f"{name} did not open at {size} and receive keyboard focus", 15)
 
 
+def toolbar_visible(image, right, top):
+    # A wide first buffer can be clipped at the requested right edge. Wait
+    # for the application menu below the tabs, independent of window buttons.
+    menu = np.asarray(image.crop((right - 32, top + 44, right - 6, top + 78)))
+    return (menu.max(axis=2) < 120).sum() > 15 and (menu.min(axis=2) > 180).mean() > 0.6
+
+
 def navigate(h, page, offset=0, box=None):
     """Open a local file from the first-run Firefox window using real keys."""
     wait(lambda: "Welcome to Firefox" in read(h.log)[offset:],
@@ -74,7 +81,8 @@ def navigate(h, page, offset=0, box=None):
         x, y = (box.x, box.y) if box else (280, 160)
         image = h.screen()
         strip = np.asarray(image.crop((x + 8, y + 2, x + 460, y + 36)))
-        if (strip.min(axis=2) > 180).mean() > 0.7 and (strip.max(axis=2) < 120).sum() > 200:
+        if ((strip.min(axis=2) > 180).mean() > 0.7 and (strip.max(axis=2) < 120).sum() > 200
+                and toolbar_visible(image, x + 720, y)):
             return image
 
     first = wait(tabs, "Firefox did not show its tabs", 12)
@@ -106,8 +114,9 @@ def capture(h, name, filename, host=False, sky=None):
                 return
         elif (top > 180).mean() < 0.6 or (top < 120).sum() < 200:
             return  # Wait for the menu or tabs beyond the first blank buffer.
-        if name == "firefox" and not host and (pixels[200:620, 1060:, 0] > 140).mean() > 0.05:
-            return  # The first Firefox buffer can extend past the requested size.
+        if name == "firefox" and not host:
+            if (pixels[200:620, 1060:, 0] > 140).mean() > 0.05 or not toolbar_visible(image, x + 720, y):
+                return  # The first Firefox buffer can extend past the requested size.
         if name == "emacs":
             # Compare the same welcome text in both releases. An existing
             # daemon shows just two lines in the scratch buffer.
