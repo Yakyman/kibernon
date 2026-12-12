@@ -9,7 +9,7 @@ use smithay::{
         renderer::{
             damage::OutputDamageTracker,
             element::{
-                AsRenderElements, Kind,
+                Kind,
                 memory::MemoryRenderBufferRenderElement,
                 render_elements,
                 solid::SolidColorRenderElement,
@@ -135,29 +135,35 @@ impl Renderer {
             let geometry = space.geometry(view);
             let mut bounds = geometry.to_physical_precise_round(mapping.scale);
             bounds.loc += root;
-            if let Some(picture) = self.fade.element(renderer, view, bounds) {
-                // Popups remain live above the two pictures of their parent.
-                for (popup, offset) in PopupManager::popups_for_surface(view.root()) {
-                    let location = geometry.loc + offset - popup.geometry().loc;
-                    let surfaces = render_elements_from_surface_tree(
-                        renderer,
-                        popup.wl_surface(),
-                        root + location.to_physical(1),
-                        1.0,
-                        1.0,
-                        Kind::Unspecified,
-                    );
-                    elements.extend(scaled(surfaces, root, mapping.scale));
-                }
-                elements.push(picture);
-            } else {
-                let surfaces = view.window.render_elements(renderer, root, 1.0.into(), 1.0);
+            // Front to back. The mark sits outside the window geometry,
+            // above any client-drawn margins but below menus and tooltips.
+            for (popup, offset) in PopupManager::popups_for_surface(view.root()) {
+                let location = geometry.loc + offset - popup.geometry().loc;
+                let surfaces = render_elements_from_surface_tree(
+                    renderer,
+                    popup.wl_surface(),
+                    root + location.to_physical(1),
+                    1.0,
+                    1.0,
+                    Kind::Unspecified,
+                );
                 elements.extend(scaled(surfaces, root, mapping.scale));
             }
-            // Elements are front to back. Keep the mark behind this window
-            // and its popups, in the same stacking position as their owner.
             if space.focus == Some(view.id) && border.width > 0 {
                 elements.extend(self.outline.elements(bounds, border).map(Scene::Border));
+            }
+            if let Some(picture) = self.fade.element(renderer, view, bounds) {
+                elements.push(picture);
+            } else {
+                let surfaces = render_elements_from_surface_tree(
+                    renderer,
+                    view.root(),
+                    root,
+                    1.0,
+                    1.0,
+                    Kind::Unspecified,
+                );
+                elements.extend(scaled(surfaces, root, mapping.scale));
             }
         }
         let origin = (camera.origin.x, camera.origin.y);
