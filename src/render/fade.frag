@@ -10,17 +10,34 @@ uniform sampler2D tex;
 uniform vec2 before;
 uniform vec2 after;
 uniform float progress;
+uniform vec2 oldRadius;
+uniform vec2 newRadius;
 varying vec2 v_coords;
 
-// The two pictures share one RGBA texture. Clamp within each picture so
-// bilinear filtering cannot pick up a pixel from the other side of the seam.
-vec2 pixel(vec2 size) {
-    return clamp(v_coords * size, vec2(0.5), size - 0.5);
+// Clamp each tap to its own picture in the shared texture.
+vec4 sampleAt(vec2 origin, vec2 size, vec2 coord) {
+    vec2 atlas = vec2(max(before.x, after.x), before.y + after.y);
+    return texture2D(tex, (origin + clamp(coord, vec2(0.5), size - 0.5)) / atlas);
+}
+
+vec4 picture(vec2 origin, vec2 size, vec2 radius) {
+    vec2 p = v_coords * size;
+    if (radius == vec2(0.0)) {
+        return sampleAt(origin, size, p);
+    }
+    vec2 other = vec2(radius.x, -radius.y);
+    return 0.25 * (sampleAt(origin, size, p - radius) +
+                   sampleAt(origin, size, p - other) +
+                   sampleAt(origin, size, p + other) +
+                   sampleAt(origin, size, p + radius));
 }
 
 void main() {
-    vec2 size = vec2(max(before.x, after.x), before.y + after.y);
-    vec4 old = texture2D(tex, pixel(before) / size);
-    vec4 current = texture2D(tex, (pixel(after) + vec2(0.0, before.y)) / size);
-    gl_FragColor = mix(old, current, progress);
+    vec4 old = picture(vec2(0.0), before, oldRadius);
+    if (progress == 0.0) {
+        gl_FragColor = old;
+    } else {
+        vec4 current = picture(vec2(0.0, before.y), after, newRadius);
+        gl_FragColor = mix(old, current, progress);
+    }
 }

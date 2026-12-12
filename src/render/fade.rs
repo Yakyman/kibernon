@@ -39,6 +39,7 @@ struct Pictures {
     before: Bounds,
     after: Bounds,
     progress: f32,
+    sampling: [f32; 2],
 }
 
 impl Crossfade {
@@ -52,6 +53,8 @@ impl Crossfade {
                 UniformName::new("before", UniformType::_2f),
                 UniformName::new("after", UniformType::_2f),
                 UniformName::new("progress", UniformType::_1f),
+                UniformName::new("oldRadius", UniformType::_2f),
+                UniformName::new("newRadius", UniformType::_2f),
             ],
         )?;
         warm_up(renderer, output, &program)?;
@@ -79,6 +82,7 @@ impl Crossfade {
                 pair.revision = fade.revision;
             }
             pair.progress = fade.progress as f32;
+            pair.sampling = fade.sampling;
         } else {
             let mut pair = Pictures::new(renderer, view, fade)?;
             // Reversing in flight starts with the mixture just displayed.
@@ -105,7 +109,14 @@ impl Crossfade {
         Some(Scene::Blend(TextureShaderElement::new(
             texture,
             self.program.clone(),
-            uniforms(pair.before, pair.after, pair.progress).to_vec(),
+            uniforms(
+                pair.before,
+                pair.after,
+                bounds,
+                pair.progress,
+                pair.sampling,
+            )
+            .to_vec(),
         )))
     }
 }
@@ -124,6 +135,7 @@ impl Pictures {
             before: Bounds::from_size(a.to_physical(1)),
             after: Bounds::new((0, a.h).into(), b.to_physical(1)),
             progress: 0.0,
+            sampling: fade.sampling,
         })
     }
 
@@ -164,12 +176,44 @@ impl Pictures {
     }
 }
 
-fn uniforms(before: Bounds, after: Bounds, progress: f32) -> [Uniform<'static>; 3] {
+// Sample symmetrically about each pixel center. At 1:1, a linear
+// interpolation of alternating texels has RMS contrast 1/sqrt(3) across
+// all subpixel phases. Ease towards that contrast before the first stretch.
+// At half scale, keep opposite texels paired as their sampling phase drifts.
+fn radius(source: i32, output: i32, strength: f32) -> f32 {
+    if source == output {
+        0.5 * (1.0 - 1.0 / 3.0_f32.sqrt()) * strength
+    } else if source == 2 * output {
+        0.5 + 0.125 * strength
+    } else {
+        let scale = output as f32 / source as f32;
+        let reduction = ((1.0 - scale) / 0.45).clamp(0.0, 1.0);
+        // Complete the low-pass filter before a pair of source texels
+        // ceases to line up with a single output pixel.
+        0.5 * (strength * 2.0).min(1.0) * reduction.sqrt()
+    }
+}
+
+fn uniforms(
+    before: Bounds,
+    after: Bounds,
+    output: Bounds,
+    progress: f32,
+    sampling: [f32; 2],
+) -> [Uniform<'static>; 5] {
     let dimensions = |area: Bounds| (area.size.w as f32, area.size.h as f32);
+    let filter = |area: Bounds, strength| {
+        (
+            radius(area.size.w, output.size.w, strength),
+            radius(area.size.h, output.size.h, strength),
+        )
+    };
     [
         Uniform::new("before", dimensions(before)),
         Uniform::new("after", dimensions(after)),
         Uniform::new("progress", progress),
+        Uniform::new("oldRadius", filter(before, sampling[0])),
+        Uniform::new("newRadius", filter(after, sampling[1])),
     ]
 }
 
@@ -211,8 +255,25 @@ fn warm_up(
         Transform::Normal,
         1.0,
         Some(program),
-        &uniforms(sample, sample, 0.5),
+        &uniforms(sample, sample, sample, 0.5, [1.0; 2]),
     )?;
     let _ = frame.finish()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::radius;
+
+    #[test]
+    fn preserve_still_samples_at_both_exact_reductions() {
+        // At native size the taps coincide. At 2:1 the center is
+        // halfway between texels so the taps read one texel apiece.
+        assert_eq!(radius(720, 720, 0.0), 0.0);
+        assert_eq!(radius(720, 360, 0.0), 0.5);
+        assert_eq!(radius(720, 1440, 0.0), 0.0);
+        assert!(radius(720, 720, 1.0) > radius(720, 720, 0.5));
+        assert_eq!(radius(720, 361, 1.0), 0.5);
+        assert_eq!(radius(1280, 360, 1.0), 0.5);
+    }
 }

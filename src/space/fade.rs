@@ -12,6 +12,12 @@ pub(super) fn smooth(elapsed: Duration, duration: Duration) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+// Ease the reconstruction filter in and out while the window is still
+// aligned to the pixel grid. Both phases share the movement's clock.
+pub(super) fn inset(duration: Duration) -> Duration {
+    (duration / 5).min(Duration::from_millis(64))
+}
+
 /// A size request has its own clock. The outline can finish moving before
 /// the client sends a picture that fits the requested geometry.
 pub struct Fade {
@@ -20,6 +26,7 @@ pub struct Fade {
     pub after: Dimensions,
     pub revision: u64,
     pub progress: f64,
+    pub sampling: [f32; 2],
     arrival: Option<Instant>,
     repaint: Option<Instant>,
 }
@@ -32,6 +39,7 @@ impl Fade {
             after,
             revision: 0,
             progress: 0.0,
+            sampling: [0.0; 2],
             arrival: None,
             repaint: None,
         }
@@ -74,6 +82,14 @@ impl Fade {
     }
 
     pub(super) fn advance(&mut self, start: Instant, duration: Duration, now: Instant) -> bool {
+        if !duration.is_zero() {
+            let elapsed = now.saturating_duration_since(start);
+            let ramp = inset(duration) * 5 / 4 + duration / 60;
+            self.sampling = [
+                smooth(elapsed, ramp) as f32,
+                smooth(duration.saturating_sub(elapsed), ramp) as f32,
+            ];
+        }
         let Some(arrival) = self.arrival else {
             // The next client commit will wake the compositor.
             return false;
@@ -143,6 +159,28 @@ mod tests {
         }
         assert!(!fade.advance(now, Duration::ZERO, now + Duration::from_millis(40)));
         assert_eq!(fade.progress, 1.0);
+    }
+
+    #[test]
+    fn sampling_changes_gradually_even_without_a_reply() {
+        let start = Instant::now();
+        let duration = Duration::from_millis(320);
+        let before = Rectangle::from_size((720, 480).into());
+        let mut fade = Fade::new(4.into(), before, (1280, 800).into());
+        for step in 0..=20 {
+            fade.advance(start, duration, start + duration * step / 20);
+            let [outgoing, incoming] = fade.sampling;
+            if step == 0 {
+                assert_eq!(outgoing, 0.0);
+            } else if step <= 4 {
+                assert!(outgoing > 0.0 && outgoing < 1.0);
+            } else if step == 20 {
+                assert_eq!(incoming, 0.0);
+            } else if step >= 16 {
+                assert!(incoming > 0.0 && incoming < 1.0);
+            }
+        }
+        assert!(fade.waiting());
     }
 
     #[test]

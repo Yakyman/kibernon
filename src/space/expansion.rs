@@ -9,7 +9,10 @@ use smithay::{
     wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
 };
 
-use super::{Fade, Space, View, WindowId, fade::smooth};
+use super::{
+    Fade, Space, View, WindowId,
+    fade::{inset, smooth},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Destination {
@@ -38,7 +41,9 @@ impl Travel {
         if elapsed >= self.duration {
             return self.target();
         }
-        self.from + (self.target() - self.from) * smooth(elapsed, self.duration)
+        let edge = inset(self.duration);
+        let travel = smooth(elapsed.saturating_sub(edge), self.duration - edge * 2);
+        self.from + (self.target() - self.from) * travel
     }
 }
 
@@ -182,7 +187,7 @@ impl Space {
             return fading;
         }
         expansion.position = expansion.travel.position(now);
-        if expansion.position != expansion.travel.target() || fading {
+        if now < expansion.travel.start + expansion.travel.duration || fading {
             return true;
         }
         if expansion.travel.destination == Destination::Space && !expansion.fade.waiting() {
@@ -251,7 +256,9 @@ mod tests {
             destination: Destination::Screen,
         };
         assert_eq!(trip.position(start), 0.0);
-        assert_eq!(trip.position(start + duration / 4), 0.15625);
+        assert_eq!(trip.position(start + inset(duration)), 0.0);
+        let quarter = inset(duration) + (duration - inset(duration) * 2) / 4;
+        assert!((trip.position(start + quarter) - 0.15625).abs() < 1e-8);
         assert_eq!(trip.position(start + duration / 2), 0.5);
         assert_eq!(trip.position(start + duration), 1.0);
         assert_eq!(trip.position(start + duration * 7), 1.0);
