@@ -11,6 +11,7 @@ import tempfile
 from urllib.parse import quote
 
 import numpy as np
+from PIL import Image
 
 from check import argv
 from host import BIN, FRAMES, HOST_NAME, OUT, ROOT, read, require, session, wait
@@ -119,9 +120,9 @@ def decoration_frame(name, binary, suffix="", native=False):
         return pixels, read(h.log)[offset:]
 
 
-def button_area(frame):
+def button_area(frame, width=32):
     # Compare with the surrounding tab strip as Firefox changes theme at startup.
-    corner = frame[164:196, 962:994, 0]
+    corner = frame[164:196, 994-width:994, 0]
     return int((corner < int(np.percentile(corner, 95)) - 8).sum())
 
 
@@ -232,6 +233,12 @@ def f13():
             session_bus(h)
             # Both instances inherit the same home, runtime directory and bus.
             h.env["WAYLAND_DEBUG"] = "client"
+            if name == "firefox":
+                # Request all three window buttons in this temporary home only.
+                h.env["GSETTINGS_BACKEND"] = "keyfile"
+                subprocess.run(["gsettings", "set", "org.gnome.desktop.wm.preferences",
+                                "button-layout", "appmenu:minimize,maximize,close"],
+                               env=h.env, check=True, timeout=5)
             host = h.spawn("firefox", "about:blank") if name == "firefox" else host_emacs(h)
             mapped(h, name, 0, host=True)
             capture(h, name, f"F13-{name}-host", host=True)
@@ -241,15 +248,25 @@ def f13():
             h.start(config)
             sky = np.asarray(h.shot(f"F13-{name}-sky"))
             require((sky[:, :, 0] == 0).mean() > 0.9, "host still covering Kibernon")
+            if name == "firefox":
+                profile = h.dir / ".local/share/kibernon/firefox"
+                require(not profile.exists(), "nested Firefox profile already exists")
             offset = len(read(h.log))
             h.key("Alt_L+" + key)
             mapped(h, name, offset)
             if name == "firefox":
+                require(profile.is_dir(), "nested launch did not create the Firefox profile")
                 wait(lambda: "Welcome to Firefox" in read(h.log)[offset:],
                      "missing first-run page in the new Firefox profile", 12)
                 h.key("Return")  # Continue past the first-run welcome screen.
-            capture(h, name, f"F13-{name}", sky=sky)
+            frame = capture(h, name, f"F13-{name}", sky=sky)
             require(host.poll() is None, f"host {name} exited")
             if name == "emacs":
                 require(daemon_displays(h) == displays, "nested launch reused the host Emacs daemon")
-    return "nested Alt+B and Alt+E with a host Firefox window and a host Emacs daemon and frame"
+            else:
+                Image.fromarray(frame[157:235, 277:1003]).save(FRAMES / "F13-firefox-top.png")
+                # With no buttons the tab search icon still occupies about 116 pixels.
+                area = button_area(frame, width=106)
+                require(area < 200, f"nested Firefox still has window buttons ({area} dark pixels)")
+    return (f"Alt+B opened a fresh Firefox profile without window buttons ({area} dark pixels), "
+            "Alt+E opened Emacs, host browser and daemon kept their windows")
