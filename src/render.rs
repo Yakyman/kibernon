@@ -85,10 +85,11 @@ impl Renderer {
         output.set_preferred(mode);
     }
 
-    pub fn draw(&mut self, space: &Space, border: Border) -> AppResult<()> {
+    /// Return whether a frame was submitted to the host.
+    pub fn draw(&mut self, space: &Space, border: Border) -> AppResult<bool> {
         let camera = space.camera;
         if camera.size.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         let age = self.backend.buffer_age().unwrap_or(0);
         let (renderer, mut fb) = self.backend.bind()?;
@@ -144,6 +145,6 @@ impl Renderer {
             view.window
                 .send_frame(&self.output, now, None, |_, _| Some(self.output.clone()));
         }
-        Ok(())
+        Ok(result.damage.is_some())
     }
 }

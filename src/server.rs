@@ -186,12 +186,11 @@ pub fn run(config: Config) -> Result<()> {
     }
     let interval = Duration::from_millis(200);
     let mut maintenance = Instant::now() + interval;
+    let mut retry = None;
     renderer.backend.window().request_redraw();
     while !server.quit {
-        event_loop.dispatch(
-            maintenance.saturating_duration_since(Instant::now()),
-            &mut server,
-        )?;
+        let wake = maintenance.min(retry.unwrap_or(maintenance));
+        event_loop.dispatch(wake.saturating_duration_since(Instant::now()), &mut server)?;
         server.popups.cleanup();
         if server.popup_grab.as_ref().is_some_and(PopupGrab::has_ended) {
             server.end_popup_grab();
@@ -201,13 +200,19 @@ pub fn run(config: Config) -> Result<()> {
             maintenance = Instant::now() + interval;
         }
         if server.redraw {
-            let moving = server.space.advance(Instant::now());
+            let now = Instant::now();
+            let moving = server.space.advance(now);
             server.refresh_pointer();
-            renderer.draw(&server.space, server.config.border)?;
-            server.dirty = moving;
+            let submitted = renderer.draw(&server.space, server.config.border)?;
+            // Identical rounded bounds can leave the output undamaged. No
+            // buffer swap then paces redraws. Wait a refresh interval instead
+            // of spinning while still dispatching input and client commits.
+            retry = (moving && !submitted).then(|| now + Duration::from_millis(16));
+            server.dirty = moving && submitted;
             server.redraw = false;
         }
-        if server.dirty {
+        if server.dirty || retry.is_some_and(|due| due <= Instant::now()) {
+            retry = None;
             renderer.backend.window().request_redraw();
         }
         server.display.flush_clients()?;
