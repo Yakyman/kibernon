@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use smithay::utils::{Logical, Physical, Serial, Size};
+use smithay::{
+    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State,
+    utils::{Logical, Physical, Serial, Size},
+};
 
 use super::{Space, View, WindowId};
 
@@ -48,10 +51,22 @@ pub(super) struct Expansion {
 }
 
 impl View {
-    fn request_size(&self, size: Size<i32, Logical>) -> Serial {
-        let top = self.toplevel();
-        top.with_pending_state(|state| state.size = Some(size));
-        top.send_configure()
+    fn set_size(&self, size: Size<i32, Logical>, destination: Destination) {
+        self.toplevel().with_pending_state(|state| {
+            state.size = Some(size);
+            // A floating configure is a hint that clients may round to a
+            // character grid. Maximized requires the exact geometry while
+            // keeping the application's normal controls and menus.
+            match destination {
+                Destination::Screen => state.states.set(State::Maximized),
+                Destination::Space => state.states.unset(State::Maximized),
+            }
+        });
+    }
+
+    fn request_size(&self, size: Size<i32, Logical>, destination: Destination) -> Serial {
+        self.set_size(size, destination);
+        self.toplevel().send_configure()
     }
 }
 
@@ -69,7 +84,7 @@ impl Space {
             return;
         };
         let size = self.camera.size.to_logical(1);
-        let serial = self.stack[slot].request_size(size);
+        let serial = self.stack[slot].request_size(size, Destination::Screen);
         self.raise(id);
         self.expansion = Some(Expansion {
             id,
@@ -92,7 +107,7 @@ impl Space {
         }
         let id = expansion.id;
         let view = self.stack.iter().find(|view| view.id == id)?;
-        expansion.pending = Some(view.request_size(self.engine.get(id).size));
+        expansion.pending = Some(view.request_size(self.engine.get(id).size, Destination::Space));
         expansion.travel = Travel {
             start,
             duration,
@@ -108,7 +123,7 @@ impl Space {
             && expansion.travel.destination == Destination::Screen
             && let Some(view) = self.stack.iter().find(|view| view.id == expansion.id)
         {
-            expansion.pending = Some(view.request_size(size.to_logical(1)));
+            expansion.pending = Some(view.request_size(size.to_logical(1), Destination::Screen));
         }
     }
 
@@ -158,12 +173,17 @@ impl Space {
 
     pub fn unmap(&mut self, id: WindowId) {
         if self.expanded() == Some(id) {
+            if let Some(view) = self.view(id) {
+                view.set_size(self.placement(id).size, Destination::Space);
+            }
             self.end_expansion();
         }
     }
 
     pub(super) fn removing(&mut self, id: WindowId) {
-        self.unmap(id);
+        if self.expanded() == Some(id) {
+            self.expansion = None;
+        }
         if let Some(expansion) = self.expansion.as_mut()
             && self.stack[..expansion.slot].iter().any(|v| v.id == id)
         {

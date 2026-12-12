@@ -63,7 +63,7 @@ impl Server {
             let id = view.id;
             let mapped = !view.window.bbox().is_empty();
             view.window.on_commit();
-            if !view.toplevel().is_initial_configure_sent() {
+            if !mapped && !view.toplevel().is_initial_configure_sent() {
                 view.toplevel().send_configure();
             }
             let size = view.window.geometry().size;
