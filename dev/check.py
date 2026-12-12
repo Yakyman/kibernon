@@ -68,7 +68,18 @@ def terminal(h, name, keys, expected):
     require(ink(after) - ink(before) >= 20, "terminal did not show the new text")
 
 
+def check_document_references():
+    # Source and tests must be usable with just the documentation in the checkout.
+    files = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, text=True).split("\0")
+    shipped = {Path(f).name for f in files if f.endswith(".md")}
+    for name in files:
+        if name.endswith((".py", ".sh", ".rs", ".lua")):
+            references = set(re.findall(r"\b[\w-]+\.md\b", read(ROOT / name)))
+            require(references <= shipped, f"{name} refers to an untracked document: {references - shipped}")
+
+
 def e1():
+    check_document_references()
     count = 0
     for args in (["cargo", "build", "--release"], ["cargo", "test"]):
         result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True,
