@@ -63,6 +63,24 @@ def mapped(h, name, offset, host=False):
     wait(active, f"{name} did not open at {size} and receive keyboard focus", 15)
 
 
+def navigate(h, page, offset=0):
+    """Open a local file from the first-run Firefox window using real keys."""
+    wait(lambda: "Welcome to Firefox" in read(h.log)[offset:],
+         "missing first-run page in the new Firefox profile", 12)
+    h.key("Return")
+
+    def tabs():
+        # Wait through the splash screen. Both the first and the cascaded
+        # window have tab labels in this part of the display.
+        top = np.asarray(h.screen().crop((340, 164, 750, 232)))[:, :, 0]
+        return (top > 180).mean() > 0.4 and ((20 < top) & (top < 120)).sum() > 200
+
+    wait(tabs, "Firefox did not show its tabs", 12)
+    h.key("Control_L+l")
+    h.x("type", "--delay", 8, page.as_uri())
+    h.key("Return")
+
+
 def capture(h, name, filename, host=False, sky=None):
     """Keep the observed frame. A later grab may land in a startup transition."""
     x, y = (0, 0) if host else (280, 160)
