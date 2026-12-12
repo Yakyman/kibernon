@@ -116,14 +116,17 @@ pub enum Action {
     Pan(f64),
     Drag,
     Resize,
+    Expand,
+    Restore,
     Close,
     Quit,
     Layout,
 }
 
 impl Action {
-    pub const NAMES: [&str; 9] = [
-        "spawn", "zoom", "move", "pan", "drag", "resize", "close", "quit", "layout",
+    pub const NAMES: [&str; 11] = [
+        "spawn", "zoom", "move", "pan", "drag", "resize", "expand", "restore", "close", "quit",
+        "layout",
     ];
 
     pub fn parse(name: &str, args: &[Value], control: Control) -> Result<Self> {
@@ -134,6 +137,8 @@ impl Action {
             ("pan", [speed]) => Self::Pan(factor_value(speed, "pan speed")?),
             ("drag", []) => Self::Drag,
             ("resize", []) => Self::Resize,
+            ("expand", []) => Self::Expand,
+            ("restore", []) => Self::Restore,
             ("close", []) => Self::Close,
             ("quit", []) => Self::Quit,
             ("layout", []) => Self::Layout,

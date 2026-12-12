@@ -20,6 +20,7 @@ fn explicit_engine_has_no_implicit_bindings() {
     assert_eq!(config.layouts, "us");
     assert_eq!(config.activation, Activation::Click);
     assert_eq!(config.border.width, 0);
+    assert_eq!(config.expand_duration, Duration::from_millis(320));
     assert!(config.bindings.is_empty());
     assert!(config.autostart.is_empty());
 }
@@ -53,6 +54,12 @@ fn shipped_configs_share_controls_and_use_session_specific_launches() {
     let config = Config::compile(PATH.into(), None).unwrap();
     assert_eq!(config.layouts, "us,ru");
     assert_eq!(config.activation, Activation::Pointer);
+    assert_eq!(config.expand_duration, Duration::from_millis(320));
+    assert_eq!(config.actions(&mods, key("f")), Some(vec![Action::Expand]));
+    assert_eq!(
+        config.actions(&shift, key("f")),
+        Some(vec![Action::Restore])
+    );
     assert_eq!(
         config.border,
         Border {
@@ -133,6 +140,13 @@ fn errors_identify_the_file_and_call_site() {
         "k.border('#abcdef', 1.5)",
         "k.border('#123456', 257)",
         "k.border('#123456', 0) k.border('#123456', 1)",
+        "k.expand_duration(-1)",
+        "k.expand_duration(0.5)",
+        "k.expand_duration(60001)",
+        "k.expand_duration(0) k.expand_duration(1)",
+        "k.expand_duration('300')",
+        "k.bind('F1', 'expand', true)",
+        "k.bind('F2', 'restore', 0)",
         "k.autostart({{'a', false}})",
         "k.autostart({{'', 'a'}})",
         "k.autostart({bogus = {'a'}})",
@@ -266,5 +280,44 @@ fn documented_example_runs_the_browser_callback() {
     assert_eq!(
         config.actions(&mods, key("b")),
         Some(vec![Action::Spawn(vec!["firefox".into()])])
+    );
+}
+
+#[test]
+fn expansion_controls_can_use_callbacks_buttons_and_wheels() {
+    let config = compile(
+        r##"
+        local k = kibernon
+        k.engine("floating")
+        k.activation("click")
+        k.border("#123AbC", 0)
+        k.expand_duration(0)
+        k.bind("WheelUp", "expand")
+        k.bind("MouseRight", function() k.restore() end)
+        k.bind("F1", function() k.expand() k.restore() end)
+        "##,
+    )
+    .unwrap();
+    assert_eq!(config.activation, Activation::Click);
+    assert_eq!(
+        config.border,
+        Border {
+            color: [0x12, 0x3a, 0xbc],
+            width: 0
+        }
+    );
+    assert!(config.expand_duration.is_zero());
+    let mods = ModifiersState::default();
+    assert_eq!(
+        config.actions(&mods, Control::WheelUp),
+        Some(vec![Action::Expand])
+    );
+    assert_eq!(
+        config.actions(&mods, Control::Button(0x111)),
+        Some(vec![Action::Restore])
+    );
+    assert_eq!(
+        config.actions(&mods, key("F1")),
+        Some(vec![Action::Expand, Action::Restore])
     );
 }

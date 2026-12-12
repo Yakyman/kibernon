@@ -4,6 +4,7 @@ local k = kibernon
 k.engine("floating")
 k.activation("pointer")
 k.border("#42dcff", 3)
+k.expand_duration(320)
 k.layouts({ "us", "ru" })
 k.bind("Menu", "layout")
 k.bind("XF86MenuKB", "layout")
@@ -25,6 +26,8 @@ k.bind(mod .. "+MouseRight", "pan", 1)
 
 k.bind(mod .. "+MouseLeft", "drag")
 k.bind(mod .. "+Shift+MouseLeft", "resize")
+k.bind(mod .. "+F", "expand")
+k.bind(mod .. "+Shift+F", "restore")
 k.bind(mod .. "+Q", "close")
 k.bind(mod .. "+Shift+Escape", "quit")
 

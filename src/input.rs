@@ -1,6 +1,9 @@
 mod grab;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 
 use kibernon::{
     camera::{Screen, World},
@@ -218,6 +221,35 @@ impl Server {
     fn execute(&mut self, trigger: Trigger, actions: Vec<Action>, steps: f64) {
         for action in actions {
             match action {
+                Action::Move(..)
+                | Action::Zoom(_)
+                | Action::Pan(_)
+                | Action::Drag
+                | Action::Resize
+                    if self.space.expanded().is_some() =>
+                {
+                    continue;
+                }
+                Action::Expand => {
+                    if let Some(id) = self.space.focus
+                        && self.space.expanded().is_none()
+                    {
+                        self.finish_grab();
+                        self.input.anchors.remove(&id);
+                        self.space
+                            .expand(Instant::now(), self.config.expand_duration);
+                        self.dirty = true;
+                    }
+                }
+                Action::Restore => {
+                    if let Some(id) = self
+                        .space
+                        .restore(Instant::now(), self.config.expand_duration)
+                    {
+                        self.focus(Some(id));
+                        self.dirty = true;
+                    }
+                }
                 Action::Zoom(factor) => {
                     self.space
                         .camera

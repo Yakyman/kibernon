@@ -22,6 +22,7 @@ pub(super) struct Draft {
     pub layouts: Option<String>,
     pub activation: Option<Activation>,
     pub border: Option<Border>,
+    pub expand_duration: Option<Duration>,
     pub autostart: Option<Vec<Vec<String>>>,
     pub bindings: HashMap<Chord, Binding>,
 }
@@ -54,6 +55,10 @@ impl Draft {
             }
             ("border", [_, _]) => return Err(Error::runtime("duplicate 'border' declaration")),
             ("border", _) => return Err(Error::runtime("'border' expects a color and width")),
+            ("expand_duration", [value]) if self.expand_duration.is_none() => {
+                let ms = values::integer(value, name, 60_000)?;
+                self.expand_duration = Some(Duration::from_millis(u64::from(ms)));
+            }
             ("autostart", [value]) if self.autostart.is_none() => {
                 self.autostart = Some(
                     values::list(value, "autostart", 128)?
@@ -90,6 +95,7 @@ fn api(lua: &Lua) -> Result<Table> {
         "layouts",
         "activation",
         "border",
+        "expand_duration",
         "autostart",
         "bind",
     ] {
