@@ -18,6 +18,7 @@ fn explicit_engine_has_no_implicit_bindings() {
     let config = compile(ENGINE).unwrap();
     assert_eq!(config.engine, "floating");
     assert_eq!(config.layouts, "us");
+    assert_eq!(config.activation, Activation::Click);
     assert!(config.bindings.is_empty());
     assert!(config.autostart.is_empty());
 }
@@ -39,6 +40,7 @@ fn shipped_bindings_differ_only_in_the_modifier() {
     };
     let config = Config::compile(PATH.into(), None).unwrap();
     assert_eq!(config.layouts, "us,ru");
+    assert_eq!(config.activation, Activation::Pointer);
     assert!(config.autostart.is_empty());
     assert_eq!(
         config.actions(&mods, key("equal")),
@@ -94,6 +96,9 @@ fn errors_identify_the_file_and_call_site() {
         "k.layouts({})",
         "k.layouts({'../private'})",
         "k.layouts({'us', nil, 'ru'})",
+        "k.activation('hover')",
+        "k.activation(true)",
+        "k.activation('pointer') k.activation('click')",
         "k.autostart({{'a', false}})",
         "k.autostart({{'', 'a'}})",
         "k.autostart({bogus = {'a'}})",

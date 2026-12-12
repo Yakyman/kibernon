@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use kibernon::{
     camera::{Screen, World},
-    config::{Action, Control},
+    config::{Action, Activation, Control},
     space::WindowId,
 };
 use smithay::{
@@ -63,8 +63,18 @@ impl Server {
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 self.input.time = event.time_msec();
-                self.input.pixel = (event.x(), event.y()).into();
+                let pixel = Screen::from((event.x(), event.y()));
+                let moved = self.input.pixel != pixel;
+                self.input.pixel = pixel;
                 self.update_grab();
+                if moved
+                    && self.config.activation == Activation::Pointer
+                    && self.input.grab.is_none()
+                    && !self.seat.get_pointer().unwrap().is_grabbed()
+                    && let Some(hit) = self.space.hit(pixel)
+                {
+                    self.focus(Some(hit.id));
+                }
                 self.refresh_pointer();
             }
             InputEvent::PointerButton { event, .. } => {
@@ -79,8 +89,8 @@ impl Server {
         }
     }
 
-    // Focus can change under a stationary pointer, e.g. after a client
-    // maps a popup or a keyboard binding moves the camera.
+    // A new surface or a movement of the scene can change the pointer target
+    // under a stationary cursor. Only real motion can transfer keyboard focus.
     pub fn refresh_pointer(&mut self) {
         let pointer = self.seat.get_pointer().unwrap();
         let pixel = self.input.pixel;
@@ -146,7 +156,7 @@ impl Server {
                 return;
             }
             if !pointer.is_grabbed() && self.input.grab.is_none() {
-                self.focus(self.space.hit(self.input.pixel).map(|hit| hit.id));
+                self.raise_and_focus(self.space.hit(self.input.pixel).map(|hit| hit.id));
             }
         } else {
             self.input.buttons.remove(&button);

@@ -10,7 +10,7 @@ use mlua::{
 };
 
 use super::{
-    Action, Control,
+    Action, Activation, Control,
     binding::{Binding, Chord},
     values,
 };
@@ -20,6 +20,7 @@ use crate::engine;
 pub(super) struct Draft {
     pub engine: Option<String>,
     pub layouts: Option<String>,
+    pub activation: Option<Activation>,
     pub autostart: Option<Vec<Vec<String>>>,
     pub bindings: HashMap<Chord, Binding>,
 }
@@ -36,6 +37,13 @@ impl Draft {
             }
             ("layouts", [value]) if self.layouts.is_none() => {
                 self.layouts = Some(values::layouts(value)?);
+            }
+            ("activation", [value]) if self.activation.is_none() => {
+                self.activation = Some(match values::text(value, name)?.as_str() {
+                    "click" => Activation::Click,
+                    "pointer" => Activation::Pointer,
+                    _ => return Err(Error::runtime("activation must be 'click' or 'pointer'")),
+                });
             }
             ("autostart", [value]) if self.autostart.is_none() => {
                 self.autostart = Some(
@@ -68,7 +76,7 @@ struct Pending {
 
 fn api(lua: &Lua) -> Result<Table> {
     let api = lua.create_table()?;
-    for name in ["engine", "layouts", "autostart", "bind"] {
+    for name in ["engine", "layouts", "activation", "autostart", "bind"] {
         api.set(
             name,
             lua.create_function(move |lua, mut args: MultiValue| {

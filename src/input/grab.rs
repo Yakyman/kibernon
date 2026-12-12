@@ -145,7 +145,7 @@ impl Server {
         if self.input.grab.is_some() {
             return;
         }
-        self.focus(Some(id));
+        self.raise_and_focus(Some(id));
         let placement = self.space.placement(id);
         let from = self.space.camera.world(self.input.pixel);
         let operation = if resize {

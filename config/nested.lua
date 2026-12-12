@@ -2,6 +2,7 @@ local mod = "Alt"
 local k = kibernon
 
 k.engine("floating")
+k.activation("pointer")
 k.layouts({ "us", "ru" })
 k.bind("Menu", "layout")
 k.bind("XF86MenuKB", "layout")

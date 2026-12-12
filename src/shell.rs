@@ -19,9 +19,17 @@ use smithay::{
 use crate::server::Server;
 
 impl Server {
-    pub fn focus(&mut self, id: Option<WindowId>) {
+    pub fn raise_and_focus(&mut self, id: Option<WindowId>) {
         if let Some(id) = id {
             self.space.raise(id);
+            self.dirty = true;
+        }
+        self.focus(id);
+    }
+
+    pub fn focus(&mut self, id: Option<WindowId>) {
+        if id.is_some() && self.space.focus == id {
+            return;
         }
         self.space.focus = id;
         for view in &self.space.stack {
@@ -62,7 +70,7 @@ impl Server {
             if !size.is_empty() {
                 self.committed_size(id, size);
                 if !mapped {
-                    self.focus(Some(id));
+                    self.raise_and_focus(Some(id));
                 }
             } else if mapped {
                 view.toplevel().reset_initial_configure_sent();

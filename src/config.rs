@@ -20,9 +20,17 @@ const DEFAULT: &[u8] = include_bytes!("../config/default.lua");
 const INTERVAL: Duration = Duration::from_millis(200);
 const MAX_BYTES: u64 = 1024 * 1024;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Activation {
+    #[default]
+    Click,
+    Pointer,
+}
+
 pub struct Config {
     pub engine: String,
     pub layouts: String,
+    pub activation: Activation,
     pub autostart: Vec<Vec<String>>,
     bindings: HashMap<Chord, Binding>,
     lua: Lua,
@@ -65,6 +73,7 @@ impl Config {
         Ok(Self {
             engine,
             layouts: draft.layouts.unwrap_or_else(|| "us".into()),
+            activation: draft.activation.unwrap_or_default(),
             autostart: draft.autostart.unwrap_or_default(),
             bindings: draft.bindings,
             lua,
