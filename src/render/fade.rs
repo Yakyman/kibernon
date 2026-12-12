@@ -77,6 +77,7 @@ impl Crossfade {
                 UniformName::new("newFilter", UniformType::_4f),
                 UniformName::new("padding", UniformType::_2f),
                 UniformName::new("extent", UniformType::_2f),
+                UniformName::new("spread", UniformType::_4f),
             ],
         )?;
         warm_up(renderer, output, &program)?;
@@ -233,13 +234,21 @@ fn curve(source: i32, output: i32) -> f32 {
     (1.0 - 4.0 * (1.0 - output as f32 / source as f32).abs()).max(0.0)
 }
 
+// Beyond 2:1, extend the filter with a 1:2:1 tent on each axis. Grow
+// its variance (half the squared spacing) with the area to be averaged.
+// At spacing two, consecutive texel pairs just touch.
+fn spread(source: i32, output: i32, strength: f32) -> f32 {
+    let width = source as f32 / output.max(1) as f32;
+    ((width * width - 4.0) * 0.5).clamp(0.0, 4.0).sqrt() * strength
+}
+
 fn uniforms(
     before: Bounds,
     after: Bounds,
     output: Bounds,
     progress: f32,
     sampling: [f32; 2],
-) -> [Uniform<'static>; 7] {
+) -> [Uniform<'static>; 8] {
     let extra = output_padding(before, after, output);
     let dimensions = |area: Bounds| (area.size.w as f32, area.size.h as f32);
     let filter = |area: Bounds, strength| {
@@ -256,6 +265,15 @@ fn uniforms(
         Uniform::new("progress", progress),
         Uniform::new("oldFilter", filter(before, sampling[0])),
         Uniform::new("newFilter", filter(after, sampling[1])),
+        Uniform::new(
+            "spread",
+            (
+                spread(before.size.w, output.size.w, sampling[0]),
+                spread(before.size.h, output.size.h, sampling[0]),
+                spread(after.size.w, output.size.w, sampling[1]),
+                spread(after.size.h, output.size.h, sampling[1]),
+            ),
+        ),
         Uniform::new("padding", (before.loc.x as f32, before.loc.y as f32)),
         Uniform::new(
             "extent",
@@ -313,7 +331,16 @@ fn warm_up(
 
 #[cfg(test)]
 mod tests {
-    use super::{curve, radius};
+    use super::{curve, radius, spread};
+
+    #[test]
+    fn widen_the_footprint_only_for_large_reductions() {
+        assert_eq!(spread(1280, 800, 1.0), 0.0);
+        assert_eq!(spread(1280, 640, 1.0), 0.0);
+        assert_eq!(spread(1280, 360, 0.0), 0.0);
+        assert!(spread(1280, 480, 1.0) > spread(1280, 560, 1.0));
+        assert_eq!(spread(1280, 360, 1.0), 2.0);
+    }
 
     #[test]
     fn use_cubic_interpolation_at_native_and_double_scale() {

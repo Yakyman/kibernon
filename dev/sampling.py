@@ -112,6 +112,7 @@ def measure(h, client, name, start, target, seconds, late, trace, summary):
     rows = [(0, *box, 0, *contrast(image))]
     samples = [0]
     shots = {}
+    deadline = seconds * (1.5 if late else 1) + 2
     destination = outline(target)
     key = "Super_L+f" if destination.w == target.width else "Super_L+Shift_L+f"
     try:
@@ -144,7 +145,7 @@ def measure(h, client, name, start, target, seconds, late, trace, summary):
             if not late and elapsed > seconds and frame == target:
                 if elapsed - rows[-1][0] > 0.2:
                     break
-            require(elapsed < seconds + 2, f"{name} did not settle at native pixels")
+            require(elapsed < deadline, f"{name} did not settle at native pixels")
     finally:
         if late:
             client.send_signal(signal.SIGCONT)
@@ -244,7 +245,7 @@ def stripes(trace, summary):
                 small.save(FRAMES / f"F7-chart-{zoom}x.png")
             for duration in (320, 6000):
                 h.reload(CONFIG if duration == 320 else CONFIG + f"k.expand_duration({duration})\n")
-                delayed = duration == 320 and zoom != 1
+                delayed = zoom == 0.5 or (zoom == 2 and duration == 320)
                 for late in ((False, True) if delayed else (False,)):
                     tag = f"chart-{zoom}x-{duration}" + ("-late" if late else "")
                     for action, a, b in (("expand", small, large), ("restore", large, small)):
