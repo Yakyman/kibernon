@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod decoration;
 mod input;
 mod protocol;
 mod render;

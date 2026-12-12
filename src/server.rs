@@ -18,8 +18,9 @@ use smithay::{
     },
     wayland::{
         compositor::CompositorState, output::OutputManagerState,
-        selection::data_device::DataDeviceState, shell::xdg::XdgShellState, shm::ShmState,
-        socket::ListeningSocketSource, viewporter::ViewporterState,
+        selection::data_device::DataDeviceState, shell::kde::decoration::KdeDecorationState,
+        shell::xdg::XdgShellState, shm::ShmState, socket::ListeningSocketSource,
+        viewporter::ViewporterState,
     },
 };
 
@@ -31,6 +32,7 @@ pub struct Server {
     pub seat_state: SeatState<Self>,
     pub compositor: CompositorState,
     pub shell: XdgShellState,
+    pub kde_decoration: KdeDecorationState,
     pub shm: ShmState,
     pub data_device: DataDeviceState,
     pub popups: PopupManager,
@@ -65,6 +67,7 @@ impl Server {
         Ok(Self {
             compositor: CompositorState::new::<Self>(&display),
             shell: XdgShellState::new_with_capabilities::<Self>(&display, []),
+            kde_decoration: crate::decoration::register(&display),
             data_device: DataDeviceState::new::<Self>(&display),
             display,
             seat,
