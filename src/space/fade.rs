@@ -59,9 +59,18 @@ impl Fade {
         {
             self.arrival = Some(now);
         }
-        if !self.waiting() && picture.is_some() {
+        if let Some(arrival) = self.arrival
+            && picture.is_some()
+            && self.progress == 0.0
+            && now < self.reveal(arrival)
+        {
             self.repaint = Some(now);
         }
+    }
+
+    fn reveal(&self, arrival: Instant) -> Instant {
+        let quiet = self.repaint.unwrap_or(arrival) + Duration::from_millis(40);
+        quiet.min(arrival + Duration::from_millis(140))
     }
 
     pub(super) fn advance(&mut self, start: Instant, duration: Duration, now: Instant) -> bool {
@@ -73,16 +82,9 @@ impl Fade {
         // size while it reflows. Collect that burst behind the old picture.
         // Bound the interval from the *first* matching buffer so a client
         // that renders continuously cannot postpone the transition.
-        let reveal = arrival + Duration::from_millis(140);
-        if duration.is_zero() {
-            // No interpolation. A quiet client can switch as soon as its
-            // surface tree has stopped changing for two display intervals.
-            let quiet = self.repaint.unwrap_or(arrival) + Duration::from_millis(40);
-            if now < reveal.min(quiet) {
-                return true;
-            }
-            self.progress = 1.0;
-            return false;
+        let reveal = self.reveal(arrival);
+        if now < reveal {
+            return true;
         }
         let remaining = duration.saturating_sub(reveal.saturating_duration_since(start));
         let span = remaining.max(duration / 2);
@@ -112,7 +114,7 @@ mod tests {
             fade.commit(Some(8.into()), Some(after), false, arrival);
             assert!(fade.advance(start, duration, arrival));
             assert_eq!(fade.progress, 0.0);
-            for ms in [10, 50, 100, 130] {
+            for ms in [10, 30, 60, 90, 120, 130] {
                 let repaint = arrival + Duration::from_millis(ms);
                 fade.commit(Some(8.into()), Some(after), false, repaint);
                 assert!(fade.advance(start, duration, repaint));
