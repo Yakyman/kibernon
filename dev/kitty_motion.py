@@ -197,8 +197,11 @@ def kitty_motion():
     before, expanded, restored, small, large = ordinary_resize()
     with (OUT / "F7-kitty.csv").open("w") as trace, (OUT / "F7-kitty.txt").open("w") as report:
         trace.write("case,seconds,width,height,rgb_rms,weight,other_rms\n")
-        for timing, delay in (("prompt", 0), ("halfway", 0.16), ("late", 0.72)):
-            with session("F7", CONFIG) as h:
+        for timing, delay in (("prompt", 0), ("halfway", 0.16), ("late", 0.72), ("instant", 0)):
+            config = CONFIG
+            if timing == "instant":
+                config = CONFIG.replace("k.expand_duration(320)", "k.expand_duration(0)")
+            with session("F7", config) as h:
                 client, _ = launch(h)
                 for action, key, source, target, size in (
                     ("expand", "f", before, expanded, large),
@@ -206,5 +209,16 @@ def kitty_motion():
                 ):
                     frames = capture(h, client, key, delay)
                     h.expect("terminal.size", size)
-                    examine(f"{timing}-{action}", frames, delay, source, target, trace, report)
-    return "kitty reflow with prompt, halfway and post-motion delivery"
+                    name = f"{timing}-{action}"
+                    if timing == "instant":
+                        # The first buffer with the correct dimensions can still
+                        # show the old wrapping. Inspect every changed frame.
+                        require(len(frames) > 1, f"kitty {name} never changed")
+                        frames[1][1].save(FRAMES / f"F7-kitty-{name}-first.png")
+                        report.write(f"{name} changed frames {len(frames) - 1}, "
+                                     f"first at {frames[1][0] * 1000:.1f} ms\n")
+                        require(len(frames) == 2 and frames[0][1] == source and frames[1][1] == target,
+                                f"kitty {name} did not show the native layout in one change")
+                    else:
+                        examine(name, frames, delay, source, target, trace, report)
+    return "kitty reflow with prompt, halfway, post-motion and instant changes"
