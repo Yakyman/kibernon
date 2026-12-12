@@ -12,7 +12,14 @@ target/release/kibernon --config config/nested.lua
 ```
 
 The [nested config](../config/nested.lua) changes the modifier from Super to Alt
-so that a host using Super can keep its shortcuts.
+so that a host using Super can keep its shortcuts. Try **Alt+Return** to open
+kitty, **Alt+F** to expand it and **Alt+Shift+F** to return to the space.
+
+Two launch commands also differ in the nested example. **Alt+B** opens Firefox
+with a separate persistent profile in `kibernon/firefox` under the XDG data
+directory. It has its own logins and history. **Alt+E** starts a separate Emacs
+process. A browser or editor daemon running in the host session can keep its
+own windows.
 
 ## Complete example
 
@@ -21,6 +28,9 @@ local mod = "Super"
 local k = kibernon
 
 k.engine("floating")
+k.activation("pointer")
+k.border("#42dcff", 3)
+k.expand_duration(320)
 k.layouts({ "us", "ru" })
 k.bind("Menu", "layout")
 k.bind("XF86MenuKB", "layout")
@@ -42,6 +52,8 @@ k.bind(mod .. "+MouseRight", "pan", 1)
 
 k.bind(mod .. "+MouseLeft", "drag")
 k.bind(mod .. "+Shift+MouseLeft", "resize")
+k.bind(mod .. "+F", "expand")
+k.bind(mod .. "+Shift+F", "restore")
 k.bind(mod .. "+Q", "close")
 k.bind(mod .. "+Shift+Escape", "quit")
 
@@ -63,6 +75,18 @@ the local name `k`.
 
 - `k.engine("floating")` is required exactly once. It selects the only available
   engine. Omitting this line or naming an unknown engine rejects the config.
+- `k.activation("pointer")` sends keyboard input to the window the pointer
+  moves onto. Moving onto empty space keeps the last window active. Moving a
+  window under a still pointer leaves keyboard input where it was.
+  Use `k.activation("click")` to select a window by clicking. Omitting the
+  declaration selects `"click"`, as in 0.1.0.
+- `k.border("#42dcff", 3)` marks the active window. Supply a color as six
+  hexadecimal digits after `#` and a width from 0 to 256 whole screen pixels.
+  The border stays outside the content and keeps its thickness at any zoom.
+  Width 0 or an omitted declaration disables the mark.
+- `k.expand_duration(320)` sets the time for each direction of movement.
+  Use a whole number from 0 to 60000 milliseconds. Zero switches instantly.
+  The default is 320 ms.
 - `k.layouts({ "us", "ru" })` sets one to four XKB layout names in order. The
   first is active initially. Omitting the declaration selects `us`.
 - `k.autostart({ { "kitty" }, { "firefox", "--new-window" } })` starts each
@@ -73,7 +97,44 @@ the local name `k`.
 
 Each command is a list of strings. Kibernon starts the first item directly and
 passes the others as separate arguments. Spaces and empty arguments are
-preserved. Shell quoting, variable expansion and pipelines do not apply.
+preserved. To use shell features, explicitly launch a shell. The nested
+example uses `sh -c` to create the Firefox profile directory on first use.
+
+## Active windows and stacking
+
+The active window receives the keyboard. Moving the pointer alone leaves
+the stacking order unchanged. A mouse press on a window raises it, as do
+the drag and resize controls. Clicking empty space clears activation. A new
+window opens on top and becomes active. Dialogs stay above their parent.
+
+Kibernon asks applications to leave title bars to the compositor and draws
+no title bar. This behavior has no configuration switch. Some applications
+draw their own controls anyway. In Firefox, setting `browser.tabs.inTitlebar`
+to `0` in `about:config` removes the window button from the tab strip.
+
+## Expanding and returning
+
+In the example, **Super+F** raises the active window and expands it to the
+whole output at 1:1, even when the camera is zoomed out. The application
+receives the output size with the XDG maximized state, so it can redraw
+at that size and keep its normal menus and controls. Kibernon never sets
+the fullscreen state. A program's own requests to maximize, minimize or
+enter fullscreen still leave the view unchanged.
+
+**Super+Shift+F** restores the expanded window to its original position,
+size and stacking order. The camera stays in place throughout. The restored
+window remains active even if the pointer now rests over another window.
+Press Super+F again without moving the pointer to expand the same window.
+
+Only one window can expand at a time. Another `expand` does nothing until
+the return finishes. A new window or dialog opens above the expanded window
+at 1:1 and receives keyboard input. The `restore` action still applies to
+the expanded window. Closing it immediately reveals the space.
+
+During expansion, including both movements, the camera, drag and resize
+controls have no effect. Unbound input still goes to applications. The
+border follows the moving window and is clipped at the output edges, leaving
+the entire screen for the application when fully expanded.
 
 ## Controls
 
@@ -102,7 +163,9 @@ Modifiers must match exactly. Caps Lock and Num Lock do not affect matching.
 | `pan` | speed | Hold the control and drag the space. At speed `1` the space follows the pointer one for one. |
 | `drag` | none | Hold and move the window under the pointer. |
 | `resize` | none | Hold and resize the window from the nearest corner. |
-| `close` | none | Ask the focused window to close. |
+| `expand` | none | Expand the active window. Does nothing when there is no active window. |
+| `restore` | none | Return the expanded window. Does nothing when there is no expanded window. |
+| `close` | none | Ask the active window to close. |
 | `spawn` | command list | Start a program in this compositor. |
 | `layout` | none | Switch to the next layout, wrapping to the first. |
 | `quit` | none | Exit Kibernon. |
@@ -117,6 +180,18 @@ the callback returns successfully. If it fails, Kibernon logs an error and
 discards its actions. Local variables captured by the callback persist
 between presses.
 
+For example, to use two keys in place of the example's expansion controls,
+replace those two bindings with the following. Each form also works with
+buttons and wheel directions.
+
+```lua
+k.bind("F8", "expand")
+k.bind("F9", function() k.restore() end)
+```
+
+The same callback form accepts `k.expand()`. A callback can also track a
+value across presses. Here each key press increases the next camera step.
+
 ```lua
 local next_step = 50
 k.bind("Ctrl+Right", function()
@@ -129,7 +204,9 @@ end)
 
 Save the file to reload it. Kibernon checks for changed contents every 200 ms,
 including creation of a previously absent default file. A successful reload
-resets Lua state and replaces all bindings. Autostart runs only at startup.
+resets Lua state and replaces all bindings. An expanded window stays expanded.
+Border changes take effect immediately. A new duration applies to the next
+movement. Autostart runs only at startup.
 If a file is invalid at startup Kibernon exits with the file and line in the
 diagnostic. If a reload fails or the file disappears, the previous config stays
 active. A missing engine declaration is reported at line 1.

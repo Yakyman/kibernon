@@ -268,18 +268,32 @@ fn atomic_edits_recover_after_a_bad_file() {
 }
 
 #[test]
-fn documented_example_runs_the_browser_callback() {
+fn documented_example_matches_the_shipped_window_controls() {
     let docs = include_str!("../../docs/config.md");
     let (_, examples) = docs.split_once("```lua\n").unwrap();
     let (source, _) = examples.split_once("\n```").unwrap();
     let config = compile(source).unwrap();
+    let shipped = Config::compile(PATH.into(), None).unwrap();
+    assert_eq!(config.activation, shipped.activation);
+    assert_eq!(config.border, shipped.border);
+    assert_eq!(config.expand_duration, shipped.expand_duration);
     let mods = ModifiersState {
         logo: true,
         ..Default::default()
     };
+    for control in ["b", "e", "f"] {
+        assert_eq!(
+            config.actions(&mods, key(control)),
+            shipped.actions(&mods, key(control))
+        );
+    }
+    let shift = ModifiersState {
+        shift: true,
+        ..mods
+    };
     assert_eq!(
-        config.actions(&mods, key("b")),
-        Some(vec![Action::Spawn(vec!["firefox".into()])])
+        config.actions(&shift, key("f")),
+        Some(vec![Action::Restore])
     );
 }
 
