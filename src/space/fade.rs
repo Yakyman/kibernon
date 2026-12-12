@@ -56,7 +56,7 @@ impl Fade {
         }
     }
 
-    pub fn waiting(&self) -> bool {
+    pub(super) fn waiting(&self) -> bool {
         self.arrival.is_none()
     }
 

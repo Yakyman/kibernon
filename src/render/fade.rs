@@ -72,13 +72,11 @@ impl Crossfade {
         if let Some(pair) = &mut self.pictures
             && pair.serial == fade.serial
         {
-            if pair.revision != fade.revision {
-                // A desynchronized child can replace its viewport and pixels
-                // before the parent commits the new geometry. Never write
-                // any part of that tree back into the outgoing picture.
-                if !fade.waiting() {
-                    pair.paint(renderer, view, pair.after, None)?;
-                }
+            // A child can resize before its parent. Never write back into
+            // the outgoing picture. Capture the latest incoming tree only
+            // when it contributes to a visible frame.
+            if fade.progress > 0.0 && pair.revision != fade.revision {
+                pair.paint(renderer, view, pair.after, None)?;
                 pair.revision = fade.revision;
             }
             pair.progress = fade.progress as f32;
