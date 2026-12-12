@@ -184,31 +184,35 @@ def travel(h, original, outward, name, instant=False):
     return image, len(samples), elapsed
 
 
-def moving_input(h):
-    # Give the host time to deliver events before the moving target passes.
-    h.reload(MOVEMENT + "k.expand_duration(2400)\n")
+def moving_input(h, original, outward):
+    (h.dir / "board.click").unlink(missing_ok=True)
+    offset = float(h.marker("board.offset") or 0)
     start = time.monotonic()
-    h.mod("f")
+    h.mod("f" if outward else "Shift_L+f")
     wait(lambda: 880 < locate(h.screen()).w < 1100, "missed moving window")
     target = visible(h, TARGET)
     h.click(1, target.point(target.w // 2, target.h // 2))
     x, y = map(float, h.expect("board.click").split())
     require(abs(x - 36) < 15 and abs(y - 24) < 12, f"moving click landed at {(x, y)}")
     h.key("t")
-    h.expect("board.keys", "t")
+    h.expect("board.keys", "t" if outward else "tt")
     target = visible(h, TARGET)
     h.click(5, target.point(target.w // 2, target.h * 2.7))
-    wait(lambda: float(h.marker("board.offset") or 0) > 0, "wheel missed moving scroll area")
+    wait(lambda: float(h.marker("board.offset") or 0) > offset, "wheel missed moving scroll area")
     target = visible(h, TARGET)
     h.click(3, target.point(target.w // 2, target.h // 2))
     visible(h, MENU)
     moving = h.screen()
-    require(locate(moving) not in (None, FULL), "input was delayed until after movement")
+    require(locate(moving) not in (None, FULL, original), "input was delayed until after movement")
     target = locate(moving, TARGET)
     menu = locate(moving, MENU)
     require(menu and target and abs(menu.x - target.x) <= 3 and abs(menu.y - target.y - target.h) <= 3,
             f"popup {menu} detached from moving button {target}")
-    moving.save(FRAMES / "F7-input.png")
+    moving.save(FRAMES / ("F7-input.png" if outward else "F7-return-input.png"))
+    if not outward:
+        restored = reach(h, original)
+        Box(original.x + 80, original.y + 124, 152, 52).check(locate(restored, MENU), 2)
+        return
     # Miss the remainder of the movement deliberately. A frame-counted
     # animation would need to replay the missing frames after this pause.
     h.proc.send_signal(signal.SIGSTOP)
@@ -240,9 +244,14 @@ def f7():
         expanded(h)
         restored, _, _ = travel(h, original, False, "F7-instant-restore", instant=True)
         require(restored.tobytes() == before.tobytes(), "first instant return was not final")
-        moving_input(h)
+        # Give the host time to deliver events before the moving target passes.
+        h.reload(MOVEMENT + "k.expand_duration(2400)\n")
+        moving_input(h, original, True)
+        h.key("Escape")
+        wait(lambda: not locate(h.screen(), MENU), "menu failed to close")
+        moving_input(h, original, False)
     return (f"{outward}/{inward} ordered intermediate frames in {up}/{down} ms, "
-            "instant frames match, live input and popup during movement, caught up after a pause")
+            "instant frames match, input and popup both ways, caught up after a pause")
 
 
 def f8():
