@@ -74,6 +74,8 @@ impl Server {
                 }
             } else if mapped {
                 view.toplevel().reset_initial_configure_sent();
+                self.space.unmap(id);
+                self.forget_window(id);
                 if self.space.focus == Some(id) {
                     self.focus_next();
                 }

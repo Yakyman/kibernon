@@ -1,3 +1,4 @@
+mod expansion;
 mod projection;
 
 pub use projection::Projection;
@@ -5,8 +6,11 @@ pub use projection::Projection;
 use smithay::{
     desktop::{Window, WindowSurfaceType},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Physical, Size},
-    wayland::shell::xdg::ToplevelSurface,
+    utils::{Physical, Serial, Size},
+    wayland::{
+        compositor::with_states,
+        shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
+    },
 };
 
 use crate::{
@@ -26,6 +30,17 @@ impl View {
         self.window.toplevel().expect("Wayland window")
     }
 
+    pub fn committed_serial(&self) -> Option<Serial> {
+        with_states(self.root(), |states| {
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()?
+                .lock()
+                .unwrap()
+                .current_serial
+        })
+    }
+
     pub fn root(&self) -> &WlSurface {
         self.toplevel().wl_surface()
     }
@@ -36,6 +51,7 @@ pub struct Space {
     pub focus: Option<WindowId>,
     pub stack: Vec<View>,
     engine: Box<dyn Engine>,
+    expansion: Option<expansion::Expansion>,
     next_id: WindowId,
 }
 
@@ -47,6 +63,7 @@ impl Space {
             stack: Vec::new(),
             engine: engine::start(name)?,
             next_id: 1,
+            expansion: None,
         })
     }
 
@@ -61,6 +78,7 @@ impl Space {
     }
 
     pub fn remove(&mut self, id: WindowId) {
+        self.removing(id);
         self.stack.retain(|v| v.id != id);
         self.engine.remove(id);
         if self.focus == Some(id) {
@@ -70,7 +88,14 @@ impl Space {
 
     pub fn raise(&mut self, id: WindowId) {
         if let Some(index) = self.stack.iter().position(|v| v.id == id) {
-            self.stack[index..].rotate_left(1);
+            // A transient must stay above its parent even when the parent
+            // receives a click on its exposed area.
+            let parent = self.stack[index].root();
+            let count = self.stack[index + 1..]
+                .iter()
+                .take_while(|v| v.toplevel().parent().as_ref() != Some(parent))
+                .count();
+            self.stack[index..=index + count].rotate_left(1);
         }
     }
 
@@ -100,8 +125,15 @@ pub struct Hit {
 
 impl Space {
     pub fn projection(&self, view: &View) -> Projection {
-        let margin = view.window.geometry().loc.to_f64();
-        Projection::floating(self.camera, self.placement(view.id).location, margin)
+        let geometry = view.window.geometry();
+        let placement = self.placement(view.id);
+        if let Some(expansion) = &self.expansion
+            && expansion.id == view.id
+            && !geometry.size.is_empty()
+        {
+            return Projection::expanding(self.camera, placement, geometry, expansion.position);
+        }
+        Projection::floating(self.camera, placement.location, geometry.loc.to_f64())
     }
 
     pub fn hit(&self, pixel: Screen) -> Option<Hit> {

@@ -12,7 +12,7 @@ use smithay::{
     utils::{Logical, Serial, Size},
     wayland::{
         compositor::with_states,
-        shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
+        shell::xdg::{SurfaceCachedState, ToplevelSurface},
     },
 };
 
@@ -142,7 +142,7 @@ impl Server {
         resize: bool,
         edge: Option<ResizeEdge>,
     ) {
-        if self.input.grab.is_some() {
+        if self.input.grab.is_some() || self.space.expanded().is_some() {
             return;
         }
         self.raise_and_focus(Some(id));
@@ -251,6 +251,12 @@ impl Server {
         self.dirty = true;
     }
 
+    pub(super) fn finish_grab(&mut self) {
+        if let Some(grab) = self.input.grab {
+            self.end_grab(grab.trigger);
+        }
+    }
+
     pub(super) fn end_grab(&mut self, trigger: Trigger) {
         let Some(grab) = self.input.grab.filter(|g| g.trigger == trigger) else {
             return;
@@ -282,20 +288,14 @@ impl Server {
     }
 
     pub fn committed_size(&mut self, id: WindowId, size: Dimensions) {
+        if self.space.expansion_commit(id) {
+            return;
+        }
         let mut placement = self.space.placement(id);
         if let Some(anchor) = self.input.anchors.get(&id) {
             anchor.edges.anchor(&mut placement, size);
             if let Some(end) = anchor.final_serial {
-                let root = self.space.view(id).unwrap().root();
-                let current = with_states(root, |states| {
-                    states
-                        .data_map
-                        .get::<XdgToplevelSurfaceData>()
-                        .unwrap()
-                        .lock()
-                        .unwrap()
-                        .current_serial
-                });
+                let current = self.space.view(id).unwrap().committed_serial();
                 if current.is_some_and(|serial| serial >= end) {
                     self.input.anchors.remove(&id);
                 }

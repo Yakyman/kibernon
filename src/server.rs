@@ -125,7 +125,7 @@ impl Server {
     ) {
         if !size.is_empty() {
             Renderer::resize(output, size);
-            self.space.camera.size = size;
+            self.space.resize_output(size);
             self.dirty = true;
         }
     }
@@ -191,18 +191,18 @@ pub fn run(config: Config) -> Result<()> {
             &mut server,
         )?;
         server.popups.cleanup();
-        if server.dirty {
-            server.refresh_pointer();
-        }
         if Instant::now() >= maintenance {
             server.maintain();
             maintenance = Instant::now() + interval;
         }
         if server.redraw {
+            let moving = server.space.advance(Instant::now());
+            server.refresh_pointer();
             renderer.draw(&server.space, server.config.border)?;
-            server.dirty = false;
+            server.dirty = moving;
             server.redraw = false;
-        } else if server.dirty {
+        }
+        if server.dirty {
             renderer.backend.window().request_redraw();
         }
         server.display.flush_clients()?;

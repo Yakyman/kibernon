@@ -2,7 +2,10 @@
 
 use smithay::utils::{Logical, Physical, Rectangle, Scale, Size};
 
-use crate::camera::{Camera, Screen, World};
+use crate::{
+    camera::{Camera, Screen, World},
+    engine::Placement,
+};
 
 #[derive(Clone, Copy)]
 pub struct Projection {
@@ -16,6 +19,28 @@ impl Projection {
         Self {
             root: (root.x.round(), root.y.round()).into(),
             scale: camera.zoom.into(),
+        }
+    }
+
+    pub(super) fn expanding(
+        camera: Camera,
+        placement: Placement,
+        geometry: Rectangle<i32, Logical>,
+        position: f64,
+    ) -> Self {
+        // Destination bounds are independent of when the client's new buffer arrives.
+        let floating = placement.size.to_f64().to_physical(camera.zoom);
+        let screen = camera.size.to_f64();
+        let lerp = |start: f64, end: f64| (1.0 - position) * start + position * end;
+        let scale = Scale {
+            x: lerp(floating.w, screen.w) / f64::from(geometry.size.w),
+            y: lerp(floating.h, screen.h) / f64::from(geometry.size.h),
+        };
+        let point = camera.screen(placement.location).upscale(1.0 - position);
+        let root = point - geometry.loc.to_f64().to_physical(scale);
+        Self {
+            root: (root.x.round(), root.y.round()).into(),
+            scale,
         }
     }
 
