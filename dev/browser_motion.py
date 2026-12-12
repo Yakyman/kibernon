@@ -103,6 +103,23 @@ def browser_border():
     return "exact Firefox border at rest and in motion"
 
 
+def page_pixels(image):
+    # The toolbar can change on its own. The page below it is static.
+    x, y, right, bottom = outline(image).crop()
+    return image.crop((x + 10, y + 100, right - 10, bottom - 10))
+
+
+def instant(name, frames, report):
+    start, end = frames[0][1], frames[-1][1]
+    first = next(i for i, (_, frame) in enumerate(frames) if outline(frame) != outline(start))
+    frames[first][1].save(FRAMES / f"F7-{name}-first.png")
+    for i, (_, frame) in enumerate(frames):
+        expected = start if i < first else end
+        require(outline(frame) == outline(expected) and page_pixels(frame) == page_pixels(expected),
+                f"{name} incomplete page on frame {i}")
+    report.write(f"{name} {len(frames)} frames, page changed in one step\n")
+
+
 def measure(name, frames, ms, expanding, trace, report):
     colors, steps, gaps = [], [], []
     previous = None
@@ -122,13 +139,17 @@ def measure(name, frames, ms, expanding, trace, report):
         trace.write(f"{name},{t:.5f},{box.x},{box.y},{box.w},{box.h},"
                     f"{gap:.6f},{colors[-1]:.4f},{step:.4f}\n")
 
+    trace.flush()
+    start, end = colors[0], colors[-1]
+    require((start - end if expanding else end - start) > 55, f"{name} missing page color change")
+    if ms == 0:
+        instant(name, frames, report)
+        require(max(gaps) < 0.005, f"{name} visible sky over {max(gaps):.2%} of the interior")
+        return
     first = next((i + 1 for i, step in enumerate(steps) if step), 1)
     for i, label in ((0, "start"), (first, "first"), (int(np.argmin(np.abs(colors))), "middle"),
                      (int(np.argmax(steps)) + 1, "largest"), (-1, "end")):
         frames[i][1].save(FRAMES / f"F7-{name}-{label}.png")
-    trace.flush()
-    start, end = colors[0], colors[-1]
-    require((start - end if expanding else end - start) > 55, f"{name} missing page color change")
     progress = (np.array(colors) - start) / (end - start)
     change = np.diff(progress)
     # Ignore identical interiors when comparing the first and last changes
@@ -160,14 +181,12 @@ def browser_motion():
         for native, mode in ((False, "stock"), (True, "native")):
             with session("F7") as h:
                 launch(h, native)
-                # Compare the text below the toolbar at its native resolution.
-                region = (290, 260, 990, 630)
-                page = h.screen().crop(region)
-                for ms in (320, 2000):
+                page = page_pixels(h.screen())
+                for ms in (320, 2000, 0):
                     if ms != 320:
                         h.reload(CONFIG + f"k.expand_duration({ms})\n")
                     for expanding, action in ((True, "expand"), (False, "return")):
                         name = f"firefox-{mode}-{ms}-{action}"
                         measure(name, movement(h, ms, expanding), ms, expanding, trace, report)
-                    require(page == h.screen().crop(region), f"{name} page pixels changed after return")
-    return "Firefox with both decoration preferences at 320 and 2000 ms"
+                    require(page == page_pixels(h.screen()), f"{name} page pixels changed after return")
+    return "Firefox with both decoration preferences at 0, 320 and 2000 ms"
