@@ -10,7 +10,7 @@ import numpy as np
 from check import PROBE
 from continuity import outline, picture, rms
 from host import FRAMES, OUT, ROOT, require, session, wait
-from vision import Box, register
+from vision import Box, peak_ratio, register
 
 
 CONFIG = (ROOT / "config/default.lua").read_text()
@@ -167,13 +167,10 @@ def examine(name, frames, delay, start, target, trace, report):
     n = len(steps)
     require(n >= 6, f"kitty {name} only {n} changed interiors")
     middle = max(steps[n // 4:3 * n // 4])
-    ratios = []
-    for i, step in enumerate(steps):
-        nearby = steps[max(i - 8, 0):i] + steps[i + 1:i + 9]
-        ratios.append(step / max(np.percentile(nearby, 90), 0.5))
+    ratio = peak_ratio(steps)
     report.write(f"{name} {n} changes, first/middle max/last/peak RGB RMS "
                  f"{steps[0]:.3f}/{middle:.3f}/{steps[-1]:.3f}/{max(steps):.3f}, "
-                 f"peak local ratio {max(ratios):.2f}, weight steps {min(changes):.3f} to "
+                 f"peak local ratio {ratio:.2f}, weight steps {min(changes):.3f} to "
                  f"{max(changes):.3f}, peak residual change {peak:.3f} RMS\n")
     report.flush()
     require(peak < 2, f"kitty {name} layout jumped by {peak:.2f} RMS outside the blend")
@@ -181,7 +178,7 @@ def examine(name, frames, delay, start, target, trace, report):
             f"kitty {name} abrupt change of layout weight")
     require(max(steps[0], steps[-1]) <= middle,
             f"kitty {name} endpoint RMS {steps[0]:.2f}/{steps[-1]:.2f} vs {middle:.2f}")
-    require(max(ratios) < 3, f"kitty {name} isolated picture jump, ratio {max(ratios):.2f}")
+    require(ratio < 3, f"kitty {name} isolated picture jump, ratio {ratio:.2f}")
     require(sum(0.1 < w < 0.9 for w in weights) >= 3, f"kitty {name} too few blended frames")
     if delay:
         held = max(i for i, (t, _) in enumerate(frames) if t <= delay)

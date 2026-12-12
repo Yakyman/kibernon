@@ -64,6 +64,16 @@ def register(image, box):
     return top + dy[:, None, None] * (row(v) - top)
 
 
+def peak_ratio(values, floor=0.5):
+    # Compare a step with its peers, excluding the step itself. A sharpness
+    # ramp over several frames should not look like an isolated jump.
+    ratios = []
+    for i, value in enumerate(values):
+        neighbors = np.concatenate((values[max(i - 8, 0):i], values[i + 1:i + 9]))
+        ratios.append(value / max(floor, np.percentile(neighbors, 90)))
+    return max(ratios)
+
+
 def locate(image, color=BOARD):
     p = np.asarray(image)
     mask = (p[:, :, 0] == color[0]) & (p[:, :, 1] == color[1]) & (p[:, :, 2] == color[2])

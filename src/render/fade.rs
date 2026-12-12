@@ -223,9 +223,13 @@ fn radius(source: i32, output: i32, strength: f32) -> f32 {
     }
 }
 
-// Near native size, interpolate with a cubic curve to keep more of the
-// text contrast as the centers of adjacent pixels drift out of alignment.
+// Interpolate with a cubic curve near native size. At exactly double
+// size every sample also falls at one of just two phases (1/4 and 3/4).
+// Ease those towards their texels before the phase starts drifting.
 fn curve(source: i32, output: i32) -> f32 {
+    if output == 2 * source {
+        return 1.0;
+    }
     (1.0 - 4.0 * (1.0 - output as f32 / source as f32).abs()).max(0.0)
 }
 
@@ -312,10 +316,11 @@ mod tests {
     use super::{curve, radius};
 
     #[test]
-    fn limit_cubic_interpolation_to_near_native_scale() {
+    fn use_cubic_interpolation_at_native_and_double_scale() {
         assert_eq!(curve(720, 720), 1.0);
         assert_eq!(curve(720, 360), 0.0);
-        assert_eq!(curve(720, 1440), 0.0);
+        assert_eq!(curve(720, 1440), 1.0);
+        assert_eq!(curve(720, 1080), 0.0);
         assert!((curve(720, 719) - curve(720, 721)).abs() < 1e-6);
     }
 

@@ -7,7 +7,7 @@ import numpy as np
 from apps import session_bus
 from continuity import rms
 from host import FRAMES, OUT, require, session, wait
-from vision import ALT, Box, register
+from vision import ALT, Box, peak_ratio, register
 
 
 SMALL = Box(280, 160, 720, 480)
@@ -176,13 +176,10 @@ def measure(name, frames, ms, expanding, trace, report):
     n = len(steps)
     require(n >= 6, f"{name} only {n} changed interiors")
     middle = max(steps[n // 4:3 * n // 4])
-    ratios = []
-    for i, step in enumerate(steps):
-        nearby = steps[max(i - 8, 0):i] + steps[i + 1:i + 9]
-        ratios.append(step / max(np.percentile(nearby, 90), 0.5))
+    ratio = peak_ratio(steps)
     report.write(f"{name} {len(frames)} frames, peak dark area {max(gaps):.3%}, "
                  f"first/middle max/last/peak RGB RMS {steps[0]:.3f}/{middle:.3f}/"
-                 f"{steps[-1]:.3f}/{max(steps):.3f}, peak local ratio {max(ratios):.2f}, "
+                 f"{steps[-1]:.3f}/{max(steps):.3f}, peak local ratio {ratio:.2f}, "
                  f"blend steps {min(change):.4f} to {max(change):.4f}\n")
     report.flush()
     require(max(gaps) < 0.005, f"{name} visible sky over {max(gaps):.2%} of the interior")
@@ -190,7 +187,7 @@ def measure(name, frames, ms, expanding, trace, report):
             f"{name} page changed abruptly, blend steps {min(change):.3f} to {max(change):.3f}")
     require(max(steps[0], steps[-1]) <= middle,
             f"{name} endpoint jump, RGB RMS {steps[0]:.2f}/{steps[-1]:.2f} vs {middle:.2f}")
-    require(max(ratios) < 3, f"{name} isolated picture jump, RGB RMS ratio {max(ratios):.2f}")
+    require(ratio < 3, f"{name} isolated picture jump, RGB RMS ratio {ratio:.2f}")
 
 
 def browser_motion():

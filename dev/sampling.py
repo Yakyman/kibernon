@@ -11,7 +11,7 @@ from apps import session_bus
 from check import CONFIG as BASE
 from continuity import outline, rms
 from host import FRAMES, OUT, require, session, wait
-from vision import Box, register
+from vision import Box, peak_ratio, register
 
 
 CONFIG = BASE + """
@@ -64,16 +64,6 @@ def contrast(gray):
     return sharp, pixels[4:14, 4:-4].std()
 
 
-def peak_ratio(values, floor):
-    # Compare a step with its peers, excluding the step itself. A sharpness
-    # ramp over several frames should not look like an isolated jump.
-    ratios = []
-    for i, value in enumerate(values):
-        neighbors = np.concatenate((values[max(i - 8, 0):i], values[i + 1:i + 9]))
-        ratios.append(value / max(floor, np.percentile(neighbors, 90)))
-    return max(ratios)
-
-
 def check_steps(name, rows, samples, summary, duration):
     times, x, y, widths, heights, deltas, sharp, stripes = np.asarray(rows).T
     edges = np.column_stack((x, y, widths, heights))
@@ -84,7 +74,7 @@ def check_steps(name, rows, samples, summary, duration):
     detail = np.abs(np.diff(sharp))
     modulation = np.abs(np.diff(stripes))
     near_half = stripes[widths <= 400]
-    rgb_ratio = peak_ratio(steps, 0.5)
+    rgb_ratio = peak_ratio(steps)
     # The chart has much more high-frequency content than ordinary text.
     # Count an isolated shift above 5% of native detail even on slow runs.
     native = max(sharp[0], sharp[-1])
@@ -215,6 +205,22 @@ def emacs(trace, summary):
         measure(h, client, "emacs-320-restore", large, small, 0.32, False, trace, summary)
 
 
+def magnify(h):
+    # Keep the entire outline visible when the camera doubles the size.
+    h.wheel(4, (640, 400))
+    original = Box(280, 160, 720, 480)
+    wait(lambda: outline(h.screen()) == original, "could not return to native scale")
+    h.move(976, 616)
+    h.x("keydown", "Super_L+Shift_L", "mousedown", 1)
+    h.move(656, 436)
+    h.x("mouseup", 1, "keyup", "Super_L+Shift_L")
+    small = Box(280, 160, 400, 300)
+    wait(lambda: outline(h.screen()) == small, "could not resize the chart")
+    center = small.point(200, 150)
+    h.wheel(4, center)
+    return small.zoom(center, 2)
+
+
 def stripes(trace, summary):
     floating = Box(280, 160, 720, 480)
     with session("F7", CONFIG + "k.expand_duration(0)\n") as h:
@@ -224,17 +230,21 @@ def stripes(trace, summary):
         for reference in (small, large):
             sharp, stripe = contrast(gray_in(reference, outline(reference)))
             require(sharp > 60 and stripe > 127, "missing native text or stripes")
-        for zoom in (1, 0.5):
+        for zoom in (1, 0.5, 2):
             if zoom != 1:
-                h.wheel(5, (640, 400))
+                if zoom == 2:
+                    expected = magnify(h)
+                else:
+                    h.wheel(5, (640, 400))
+                    expected = floating.zoom((640, 400), zoom)
                 h.move(1279, 799)
                 time.sleep(0.2)
                 small = h.screen()
-                floating.zoom((640, 400), zoom).check(outline(small))
+                expected.check(outline(small))
                 small.save(FRAMES / f"F7-chart-{zoom}x.png")
             for duration in (320, 6000):
                 h.reload(CONFIG if duration == 320 else CONFIG + f"k.expand_duration({duration})\n")
-                delayed = duration == 320 and zoom == 0.5
+                delayed = duration == 320 and zoom != 1
                 for late in ((False, True) if delayed else (False,)):
                     tag = f"chart-{zoom}x-{duration}" + ("-late" if late else "")
                     for action, a, b in (("expand", small, large), ("restore", large, small)):
@@ -248,7 +258,7 @@ def sampling():
         trace.write("case,seconds,x,y,width,height,rgb_rms,sharpness,strip_deviation\n")
         emacs(trace, summary)
         stripes(trace, summary)
-    return "Emacs, text and stripes at 1x and 0.5x with default and 6 s movements"
+    return "Emacs, text and stripes at 0.5x, 1x and 2x with default and 6 s movements"
 
 
 if __name__ == "__main__":
