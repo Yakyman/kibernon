@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State,
@@ -45,7 +48,7 @@ impl Travel {
 pub(super) struct Expansion {
     pub id: WindowId,
     pub position: f64,
-    slot: usize,
+    order: HashMap<WindowId, usize>,
     travel: Travel,
     pending: Option<Serial>,
 }
@@ -80,15 +83,20 @@ impl Space {
         if self.expansion.is_some() {
             return;
         }
-        let Some(slot) = self.stack.iter().position(|view| view.id == id) else {
-            return;
-        };
+        let Some(view) = self.view(id) else { return };
         let size = self.camera.size.to_logical(1);
-        let serial = self.stack[slot].request_size(size, Destination::Screen);
+        let serial = view.request_size(size, Destination::Screen);
+        let order = self
+            .stack
+            .iter()
+            .filter(|v| !v.window.bbox().is_empty())
+            .enumerate()
+            .map(|(i, v)| (v.id, i))
+            .collect();
         self.raise(id);
         self.expansion = Some(Expansion {
             id,
-            slot,
+            order,
             position: 0.0,
             travel: Travel {
                 start,
@@ -163,31 +171,27 @@ impl Space {
     }
 
     fn end_expansion(&mut self) {
-        if let Some(expansion) = self.expansion.take()
-            && let Some(index) = self.stack.iter().position(|v| v.id == expansion.id)
-            && index > expansion.slot
-        {
-            self.stack[expansion.slot..=index].rotate_right(1);
+        if let Some(expansion) = self.expansion.take() {
+            // New windows keep their relative order above the restored stack.
+            self.stack
+                .sort_by_key(|v| expansion.order.get(&v.id).copied().unwrap_or(usize::MAX));
         }
     }
 
     pub fn unmap(&mut self, id: WindowId) {
-        if self.expanded() == Some(id) {
-            if let Some(view) = self.view(id) {
-                view.set_size(self.placement(id).size, Destination::Space);
-            }
-            self.end_expansion();
+        if self.expanded() == Some(id)
+            && let Some(view) = self.view(id)
+        {
+            view.set_size(self.placement(id).size, Destination::Space);
         }
+        self.removing(id);
     }
 
     pub(super) fn removing(&mut self, id: WindowId) {
         if self.expanded() == Some(id) {
-            self.expansion = None;
-        }
-        if let Some(expansion) = self.expansion.as_mut()
-            && self.stack[..expansion.slot].iter().any(|v| v.id == id)
-        {
-            expansion.slot -= 1;
+            self.end_expansion();
+        } else if let Some(expansion) = self.expansion.as_mut() {
+            expansion.order.remove(&id);
         }
     }
 }

@@ -3,6 +3,8 @@ mod projection;
 
 pub use projection::Projection;
 
+use std::collections::HashSet;
+
 use smithay::{
     desktop::{Window, WindowSurfaceType},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -87,16 +89,25 @@ impl Space {
     }
 
     pub fn raise(&mut self, id: WindowId) {
-        if let Some(index) = self.stack.iter().position(|v| v.id == id) {
-            // A transient must stay above its parent even when the parent
-            // receives a click on its exposed area.
-            let parent = self.stack[index].root();
-            let count = self.stack[index + 1..]
-                .iter()
-                .take_while(|v| v.toplevel().parent().as_ref() != Some(parent))
-                .count();
-            self.stack[index..=index + count].rotate_left(1);
+        let Some(index) = self.stack.iter().position(|v| v.id == id) else {
+            return;
+        };
+        if index + 1 == self.stack.len() {
+            return;
         }
+        // Lift the window with its transients, preserving the order within
+        // the group even when an unrelated client was above a dialog.
+        let mut raised = HashSet::from([self.stack[index].root().clone()]);
+        for view in &self.stack[index + 1..] {
+            if view
+                .toplevel()
+                .parent()
+                .is_some_and(|p| raised.contains(&p))
+            {
+                raised.insert(view.root().clone());
+            }
+        }
+        self.stack[index..].sort_by_key(|v| raised.contains(v.root()));
     }
 
     pub fn view(&self, id: WindowId) -> Option<&View> {
