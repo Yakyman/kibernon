@@ -265,13 +265,14 @@ def moving_input(h, original, outward):
     Box(80, 124, 152, 52).check(locate(final, MENU), 2)
 
 
-def reverse_movement():
+def reverse_movement(before):
     # An early return captures a mixture into a texture instead of drawing
     # it directly to the display. Exercise that path on its very first use.
     with session("F7", MOVEMENT + "k.expand_duration(2400)\n") as h:
         h.mod("b")
-        visible(h)
-        before = h.screen()
+        # Reuse the complete initial picture from the ordinary round trip.
+        # A first patch of background color does not establish a reference.
+        wait(lambda: h.screen() == before, "missing initial picture for reversal")
         h.x("key", "--delay", 0, "Super_L+f")
         wait(lambda: 920 <= outline(h.screen()).w <= 1100, "missed expansion")
         previous = h.screen()
@@ -325,12 +326,12 @@ def f7():
     with session("F7", fixed + "k.expand_duration(0)\n") as h:
         h.mod("b")
         window = visible(h)
-        before = h.shot("F7-fixed")
+        fixed_before = h.shot("F7-fixed")
         travel(h, window, True, "F7-fixed-expand", instant=True)
         h.expect("fixed.size", "720 480")
         restored, _, _ = travel(h, window, False, "F7-fixed-restore", instant=True)
-        require(restored == before, "fixed-size window did not return exactly")
-    apps = ", ".join((reverse_movement(), stages(), kitty_motion(), browser_motion(), sampling()))
+        require(restored == fixed_before, "fixed-size window did not return exactly")
+    apps = ", ".join((reverse_movement(before), stages(), kitty_motion(), browser_motion(), sampling()))
     continuity(MOVEMENT)
     return (f"{outward}/{inward} ordered intermediate frames in {up}/{down} ms, "
             "instant frames match, input and popup both ways, caught up after a pause, "
