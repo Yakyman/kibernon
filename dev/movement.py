@@ -11,7 +11,7 @@ from activation import at_pixel, check_border
 from apps import check_emacs_geometry
 from check import CONFIG, LOAD_CONFIG, PROBE, argv, board, click_target, frame_intervals, grab, open_load
 from continuity import SECONDS, continuity, outline
-from host import FRAMES, ROOT, read, require, session, wait
+from host import FRAMES, OUT, ROOT, read, require, session, wait
 from vision import ALT, BOARD, EDGE, FOOT, MENU, TARGET, Box, locate, visible
 
 
@@ -178,6 +178,16 @@ def travel(h, original, outward, name, instant=False):
     if not instant:
         require(len(samples) >= 3, f"only {len(samples)} intermediate states")
         require(200 <= elapsed <= 750, f"default movement took {elapsed} ms")
+        # A stall on the first draw can cause a large second step even when
+        # all frames are in order. Exclude the largest step from its baseline.
+        bounds = [start.crop(), *(box.crop() for box, _ in samples), end.crop()]
+        steps = np.abs(np.diff(bounds, axis=0)).max(axis=1)
+        typical = np.percentile(np.delete(steps, steps.argmax()), 95)
+        ends = steps[[0, 1, -2, -1]]
+        with (OUT / "F7-default.txt").open("w" if outward else "a") as log:
+            log.write(f"{name} edge steps {steps.tolist()} px, p95 excluding peak {typical:.1f}\n")
+        require(ends.max() <= 2 * typical and steps.max() <= 2.5 * typical,
+                f"{name} abrupt edge movement, steps {steps.tolist()} px, other p95 {typical:.1f}")
         for i, index in enumerate((0, len(samples) // 2, len(samples) - 1)):
             samples[index][1].save(FRAMES / f"{name}-{i}.png")
         middle, frame = samples[len(samples) // 2]
