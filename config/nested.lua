@@ -34,8 +34,28 @@ k.bind(mod .. "+Shift+Escape", "quit")
 k.bind(mod .. "+Return", "spawn", { "kitty" })
 -- Use a separate Firefox profile and a standalone editor in this session.
 k.bind(mod .. "+B", "spawn", { "sh", "-c", [[
-    d="${XDG_DATA_HOME:-$HOME/.local/share}/kibernon/firefox"
-    mkdir -p -m 700 "$d" && exec firefox --profile "$d"
+    set -euC
+    base="${XDG_DATA_HOME:-$HOME/.local/share}/kibernon"
+    if [ -L "$base" ]; then
+        echo "Cannot create a Firefox profile through a symbolic link at $base" >&2
+        exit 1
+    fi
+    mkdir -p "$base"
+    d="$base/firefox"
+    n=0
+    # Reuse only a profile created here. Skip other directories and links.
+    while [ -L "$d" ] || [ -e "$d" ]; do
+        marker="$d/.kibernon-nested"
+        if [ ! -L "$d" ] && [ ! -L "$marker" ] && [ -f "$marker" ]; then
+            exec firefox --profile "$d"
+        fi
+        n=$((n + 1))
+        d="$base/firefox-$n"
+    done
+    mkdir -m 700 "$d"
+    printf '%s\n' 'user_pref("browser.tabs.inTitlebar", 0);' > "$d/user.js"
+    : > "$d/.kibernon-nested"
+    exec firefox --profile "$d"
 ]] })
 k.bind(mod .. "+E", "spawn", { "emacs" })
 

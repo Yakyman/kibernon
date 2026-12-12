@@ -17,9 +17,11 @@ kitty, **Alt+F** to expand it and **Alt+Shift+F** to return to the space.
 
 Two launch commands also differ in the nested example. **Alt+B** opens Firefox
 with a separate persistent profile in `kibernon/firefox` under the XDG data
-directory. It has its own logins and history. **Alt+E** starts a separate Emacs
-process. A browser or editor daemon running in the host session can keep its
-own windows.
+directory. It has its own logins and history. On creation the example hides the
+window buttons through `user.js` and marks the profile with `.kibernon-nested`.
+It skips unmarked profiles and symbolic links, trying `firefox-1`, `firefox-2`
+and so on. **Alt+E** starts a separate Emacs process. A browser or editor
+daemon running in the host session can keep its own windows.
 
 ## Complete example
 
@@ -109,8 +111,8 @@ window opens on top and becomes active. Dialogs stay above their parent.
 
 Kibernon asks applications to leave title bars to the compositor and draws
 no title bar. This behavior has no configuration switch. Some applications
-draw their own controls anyway. In Firefox, setting `browser.tabs.inTitlebar`
-to `0` in `about:config` removes the window button from the tab strip.
+draw their own controls anyway. In your own Firefox profile, set
+`browser.tabs.inTitlebar` to `0` in `about:config` to hide the window buttons.
 
 ## Expanding and returning
 
