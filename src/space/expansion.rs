@@ -53,8 +53,24 @@ pub(super) struct Expansion {
     pub id: WindowId,
     pub position: f64,
     order: HashMap<WindowId, usize>,
+    padding: Size<i32, Logical>,
     travel: Travel,
     fade: Fade,
+}
+
+// Keep the client's pixels outside the XDG geometry on both legs. Reserve
+// room on each axis for the larger of its two margins.
+fn padding(
+    bounds: Rectangle<i32, Logical>,
+    geometry: Rectangle<i32, Logical>,
+) -> Size<i32, Logical> {
+    let left = geometry.loc.x - bounds.loc.x;
+    let top = geometry.loc.y - bounds.loc.y;
+    (
+        left.max(bounds.size.w - left - geometry.size.w),
+        top.max(bounds.size.h - top - geometry.size.h),
+    )
+        .into()
 }
 
 impl View {
@@ -106,14 +122,14 @@ impl Space {
         view.window.geometry()
     }
 
-    pub fn fade(&self) -> Option<(&View, &Fade)> {
+    pub fn fade(&self) -> Option<(&View, &Fade, Size<i32, Logical>)> {
         let expansion = self.expansion.as_ref()?;
         // Even an instant switch needs the old picture until the root
         // commits the new size. Children can already have resized.
         if expansion.fade.progress == 1.0 {
             return None;
         }
-        Some((self.view(expansion.id)?, &expansion.fade))
+        Some((self.view(expansion.id)?, &expansion.fade, expansion.padding))
     }
 
     pub fn expand(&mut self, start: Instant, duration: Duration) {
@@ -124,6 +140,7 @@ impl Space {
         let Some(view) = self.view(id) else { return };
         let size = self.camera.size.to_logical(1);
         let fade = view.request_size(size, Destination::Screen);
+        let padding = padding(view.window.bbox(), fade.before);
         let order = self
             .stack
             .iter()
@@ -135,6 +152,7 @@ impl Space {
         self.expansion = Some(Expansion {
             id,
             order,
+            padding,
             position: 0.0,
             travel: Travel {
                 start,
@@ -244,6 +262,14 @@ impl Space {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_the_larger_client_margin_on_each_axis() {
+        let bounds = Rectangle::new((-4, 0).into(), (772, 532).into());
+        let content = Rectangle::new((24, 23).into(), (720, 480).into());
+        assert_eq!(padding(bounds, content), (28, 29).into());
+        assert_eq!(padding(content, content), Size::default());
+    }
 
     #[test]
     fn sample_elapsed_time_even_when_frames_are_skipped() {

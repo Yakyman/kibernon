@@ -7,7 +7,7 @@ import numpy as np
 from apps import session_bus
 from continuity import rms
 from host import FRAMES, OUT, require, session, wait
-from vision import Box, register
+from vision import ALT, Box, register
 
 
 SMALL = Box(280, 160, 720, 480)
@@ -40,10 +40,16 @@ p { margin: 12px 20px }
               for n in range(1, 16))
 
 
-def launch(h, native=False, pointer=(1279, 799)):
+def launch(h, native=False, backdrop=False):
     session_bus(h)
     h.start(CONFIG)
-    h.move(*pointer)
+    small = SMALL
+    if backdrop:
+        from activation import launch as open_probe
+        small = open_probe(h, "alt", ALT).shift(36, 32)
+        h.move(640, 400)
+    else:
+        h.move(1279, 799)
     profile = h.dir / "profile"
     profile.mkdir()
     option = 'user_pref("browser.tabs.inTitlebar", 0);\n' if native else ""
@@ -53,9 +59,10 @@ def launch(h, native=False, pointer=(1279, 799)):
     display, = (p.name for p in h.dir.glob("wayland-*") if p.is_socket())
     h.spawn("firefox", "--profile", profile, "--no-remote", page.as_uri(),
             env=h.env | {"WAYLAND_DISPLAY": display})
-    wait(lambda: h.screen().getpixel((290, 550)) == (255, 242, 219),
+    wait(lambda: h.screen().getpixel(small.point(10, 390)) == (255, 242, 219),
          "Firefox did not open the local page", 15)
     time.sleep(1.5)
+    return small
 
 
 def outline(image):
@@ -73,7 +80,7 @@ def outline(image):
     return Box(x, y, right - x, bottom - y)
 
 
-def movement(h, ms, expanding):
+def movement(h, ms, expanding, small=SMALL):
     frames = [(0, h.screen())]
     times = [0]
     start = time.monotonic()
@@ -84,8 +91,8 @@ def movement(h, ms, expanding):
         if image != frames[-1][1]:
             frames.append((times[-1], image))
     require(len(times) > 40 * times[-1] and max(np.diff(times)) < 0.1, "sparse Firefox captures")
-    (SMALL if expanding else LARGE).check(outline(frames[0][1]))
-    (LARGE if expanding else SMALL).check(outline(frames[-1][1]))
+    (small if expanding else LARGE).check(outline(frames[0][1]))
+    (LARGE if expanding else small).check(outline(frames[-1][1]))
     return frames
 
 
@@ -93,13 +100,24 @@ def browser_border():
     from activation import check_border
 
     with session("F4") as h:
-        launch(h, pointer=(640, 400))  # The host cursor must not cover an edge.
+        # Make even the client-drawn margin beyond the mark measurable.
+        small = launch(h, backdrop=True)
+        sample = small.point(-6, 208)
+        contrast = ALT[0] - h.screen().getpixel(sample)[0]
+        require(contrast > 12, "no visible Firefox margin over the lower window")
         for expanding, action in ((True, "expand"), (False, "return")):
-            frames = movement(h, 320, expanding)
+            frames = movement(h, 320, expanding, small)
             for i, label in ((0, "start"), (len(frames) // 2, "middle"), (-1, "end")):
                 frames[i][1].save(FRAMES / f"F4-firefox-{action}-{label}.png")
+            stationary = []
             for _, image in frames:
-                check_border(image, outline(image), (255, 0, 255), 4)
+                box = outline(image)
+                check_border(image, box, (255, 0, 255), 4)
+                if box == small:
+                    stationary.append(image.getpixel(sample)[0])
+            # No one-frame loss of the margin while the outline is still.
+            require(len(stationary) >= 2 and max(abs(np.diff(stationary))) < contrast / 2,
+                    f"Firefox {action} margin jumped at rest: {stationary}")
     return "exact Firefox border at rest and in motion"
 
 

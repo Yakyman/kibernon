@@ -19,12 +19,32 @@ use smithay::{
             utils::draw_render_elements,
         },
     },
-    utils::{Physical, Rectangle, Serial, Transform},
+    utils::{Physical, Point, Rectangle, Serial, Transform},
 };
 
 use super::{Scene, scaled};
 
 type Bounds = Rectangle<i32, Physical>;
+
+type Padding = Point<i32, Physical>;
+
+fn padded(bounds: Bounds, padding: Padding) -> Bounds {
+    Bounds::new(
+        bounds.loc - padding,
+        bounds.size + padding.to_size().upscale(2),
+    )
+}
+
+fn output_padding(before: Bounds, after: Bounds, output: Bounds) -> Padding {
+    let extent = |gap: i32, pixels: i32, native: i32| {
+        (f64::from(gap) * f64::from(pixels) / f64::from(native)).ceil() as i32
+    };
+    (
+        extent(before.loc.x, output.size.w, before.size.w.min(after.size.w)),
+        extent(before.loc.y, output.size.h, before.size.h.min(after.size.h)),
+    )
+        .into()
+}
 
 pub(super) struct Crossfade {
     program: GlesTexProgram,
@@ -55,6 +75,8 @@ impl Crossfade {
                 UniformName::new("progress", UniformType::_1f),
                 UniformName::new("oldRadius", UniformType::_2f),
                 UniformName::new("newRadius", UniformType::_2f),
+                UniformName::new("padding", UniformType::_2f),
+                UniformName::new("extent", UniformType::_2f),
             ],
         )?;
         warm_up(renderer, output, &program)?;
@@ -65,7 +87,7 @@ impl Crossfade {
     }
 
     pub fn prepare(&mut self, renderer: &mut GlesRenderer, space: &Space) -> Result<(), GlesError> {
-        let Some((view, fade)) = space.fade() else {
+        let Some((view, fade, padding)) = space.fade() else {
             self.pictures = None;
             return Ok(());
         };
@@ -84,7 +106,7 @@ impl Crossfade {
             pair.progress = fade.progress as f32;
             pair.sampling = fade.sampling;
         } else {
-            let mut pair = Pictures::new(renderer, view, fade)?;
+            let mut pair = Pictures::new(renderer, view, fade, padding.to_physical(1).to_point())?;
             // Reversing in flight starts with the mixture just displayed.
             let previous = self.element(renderer, view, pair.before);
             pair.paint(renderer, view, pair.before, previous)?;
@@ -98,12 +120,13 @@ impl Crossfade {
         let size = pair.texture.size().to_logical(1, Transform::Normal);
         let buffer =
             TextureBuffer::from_texture(renderer, pair.texture.clone(), 1, Transform::Normal, None);
+        let area = padded(bounds, output_padding(pair.before, pair.after, bounds));
         let texture = TextureRenderElement::from_texture_buffer(
-            bounds.loc.to_f64(),
+            area.loc.to_f64(),
             &buffer,
             None,
             Some(Rectangle::from_size(size.to_f64())),
-            Some(bounds.size.to_logical(1)),
+            Some(area.size.to_logical(1)),
             Kind::Unspecified,
         );
         Some(Scene::Blend(TextureShaderElement::new(
@@ -122,18 +145,23 @@ impl Crossfade {
 }
 
 impl Pictures {
-    fn new(renderer: &mut GlesRenderer, view: &View, fade: &Fade) -> Result<Self, GlesError> {
+    fn new(
+        renderer: &mut GlesRenderer,
+        view: &View,
+        fade: &Fade,
+        padding: Padding,
+    ) -> Result<Self, GlesError> {
         let a = fade.before.size;
         let b = fade.after;
-        let size = (a.w.max(b.w), a.h + b.h).into();
+        let size = (a.w.max(b.w) + 2 * padding.x, a.h + b.h + 4 * padding.y).into();
         let texture = renderer.create_buffer(Fourcc::Abgr8888, size)?;
         Ok(Self {
             window: view.id,
             serial: fade.serial,
             revision: fade.revision,
             texture,
-            before: Bounds::from_size(a.to_physical(1)),
-            after: Bounds::new((0, a.h).into(), b.to_physical(1)),
+            before: Bounds::new(padding, a.to_physical(1)),
+            after: Bounds::new((padding.x, a.h + 3 * padding.y).into(), b.to_physical(1)),
             progress: 0.0,
             sampling: fade.sampling,
         })
@@ -169,6 +197,7 @@ impl Pictures {
             .to_physical(1);
         let mut target = renderer.bind(&mut self.texture)?;
         let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
+        let area = padded(area, self.before.loc);
         frame.clear([0.0; 4].into(), &[area])?;
         draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1.0, &elements, &[area])?;
         let _ = frame.finish()?;
@@ -200,7 +229,8 @@ fn uniforms(
     output: Bounds,
     progress: f32,
     sampling: [f32; 2],
-) -> [Uniform<'static>; 5] {
+) -> [Uniform<'static>; 7] {
+    let extra = output_padding(before, after, output);
     let dimensions = |area: Bounds| (area.size.w as f32, area.size.h as f32);
     let filter = |area: Bounds, strength| {
         (
@@ -214,6 +244,14 @@ fn uniforms(
         Uniform::new("progress", progress),
         Uniform::new("oldRadius", filter(before, sampling[0])),
         Uniform::new("newRadius", filter(after, sampling[1])),
+        Uniform::new("padding", (before.loc.x as f32, before.loc.y as f32)),
+        Uniform::new(
+            "extent",
+            (
+                extra.x as f32 / output.size.w.max(1) as f32,
+                extra.y as f32 / output.size.h.max(1) as f32,
+            ),
+        ),
     ]
 }
 
